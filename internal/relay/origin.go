@@ -1,0 +1,481 @@
+package relay
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"fcns/internal/mc"
+	"fcns/internal/wire"
+)
+
+// Origin runs at home: it accepts tunnel connections from the gateway and
+// relays each to the Minecraft server, replacing cacheable chunk frames the
+// gateway already holds with references.
+type Origin struct {
+	Target   string        // Minecraft server (Paper), e.g. 127.0.0.1:25565
+	PSK      []byte        // pre-shared key (at least 16 bytes)
+	Known    *Known        // objects the gateway confirmed it cached
+	MaxConns int           // concurrent tunnel connections (default 64)
+	HoldMax  int           // bytes of referenced frames kept per connection until acknowledged (default 4 MiB)
+	MinChunk int           // smallest frame worth caching (default 256)
+	Idle     time.Duration // close a connection silent for this long (default 90 s)
+	// Handshake bounds the tunnel handshake and the wait for the client's
+	// first frame (default 10 s).
+	Handshake time.Duration
+	Logger    *slog.Logger
+
+	Stats OriginStats
+
+	mu     sync.Mutex
+	ln     net.Listener
+	conns  map[net.Conn]struct{}
+	wg     sync.WaitGroup
+	closed bool
+}
+
+// OriginStats are cumulative counters.
+type OriginStats struct {
+	Conns, Rejected, Errors        atomic.Uint64
+	RawBytes                       atomic.Uint64 // application bytes sent as RAW (both directions' server side: to gateway)
+	Refs, RefBytes                 atomic.Uint64 // references sent and the bytes they stood for
+	Datas, DataBytes               atomic.Uint64 // cacheable frames sent in full
+	Wants                          atomic.Uint64 // references the gateway could not resolve
+	WireOut                        atomic.Uint64 // bytes written to tunnels
+	PassthroughConns, TrackedConns atomic.Uint64
+}
+
+func (o *Origin) defaults() {
+	if o.MaxConns <= 0 {
+		o.MaxConns = 64
+	}
+	if o.HoldMax <= 0 {
+		o.HoldMax = 4 << 20
+	}
+	if o.MinChunk <= 0 {
+		o.MinChunk = 256
+	}
+	if o.Idle <= 0 {
+		o.Idle = 90 * time.Second
+	}
+	if o.Handshake <= 0 {
+		o.Handshake = wire.HandshakeTimeout
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if o.Known == nil {
+		o.Known = LoadKnown("", 1<<20)
+	}
+}
+
+// Serve accepts tunnel connections until Close.
+func (o *Origin) Serve(ln net.Listener) error {
+	o.defaults()
+	if len(o.PSK) < 16 {
+		return errors.New("relay: pre-shared key must be at least 16 bytes")
+	}
+	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		return errClosed
+	}
+	o.ln, o.conns = ln, make(map[net.Conn]struct{})
+	o.mu.Unlock()
+	sem := make(chan struct{}, o.MaxConns)
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			o.mu.Lock()
+			closed := o.closed
+			o.mu.Unlock()
+			if closed {
+				return nil
+			}
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				continue
+			}
+			return err
+		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			o.Stats.Rejected.Add(1)
+			o.Logger.Warn("tunnel refused: connection limit", "max", o.MaxConns)
+			c.Close()
+			continue
+		}
+		if !o.track(c) {
+			<-sem
+			c.Close()
+			continue
+		}
+		o.wg.Add(1)
+		go func() {
+			defer o.wg.Done()
+			defer func() { <-sem }()
+			defer o.untrack(c)
+			o.handle(c)
+		}()
+	}
+}
+
+func (o *Origin) track(c net.Conn) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return false
+	}
+	o.conns[c] = struct{}{}
+	return true
+}
+
+func (o *Origin) untrack(c net.Conn) {
+	o.mu.Lock()
+	delete(o.conns, c)
+	o.mu.Unlock()
+	c.Close()
+}
+
+// Close stops accepting, waits up to grace for connections to end, then
+// closes the rest and saves the known set.
+func (o *Origin) Close(grace time.Duration) error {
+	o.mu.Lock()
+	o.closed = true
+	if o.ln != nil {
+		o.ln.Close()
+	}
+	o.mu.Unlock()
+	done := make(chan struct{})
+	go func() { o.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(grace):
+		o.mu.Lock()
+		for c := range o.conns {
+			c.Close()
+		}
+		o.mu.Unlock()
+		<-done
+	}
+	if o.Known != nil {
+		return o.Known.Save()
+	}
+	return nil
+}
+
+type countWriter struct {
+	w io.Writer
+	n *atomic.Uint64
+}
+
+func (c countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n.Add(uint64(n))
+	return n, err
+}
+
+// handle serves one tunnel connection.
+func (o *Origin) handle(tc net.Conn) {
+	o.Stats.Conns.Add(1)
+	keys, epoch, err := wire.ServerHandshake(tc, o.PSK, o.Handshake)
+	if err != nil {
+		o.Stats.Errors.Add(1)
+		o.Logger.Warn("tunnel handshake failed", "err", err)
+		return
+	}
+	o.Known.Epoch(epoch)
+	w := wire.NewWriter(countWriter{tc, &o.Stats.WireOut}, keys.Send)
+	r := wire.NewReader(tc, keys.Recv)
+	srv, err := net.DialTimeout("tcp", o.Target, 5*time.Second)
+	if err != nil {
+		o.Stats.Errors.Add(1)
+		o.Logger.Warn("server unreachable", "target", o.Target, "err", err)
+		w.Send(wire.TClose)
+		return
+	}
+	defer srv.Close()
+	if t, ok := srv.(*net.TCPConn); ok {
+		t.SetNoDelay(true)
+	}
+
+	var (
+		pmu      sync.Mutex
+		pending  = map[uint64]pendingFrame{} // REFs not yet acknowledged
+		held     int
+		trackerC = make(chan *mc.Tracker, 1)
+		failOnce sync.Once
+		failErr  error
+	)
+	fail := func(err error) {
+		failOnce.Do(func() {
+			failErr = err
+			tc.Close()
+			srv.Close()
+		})
+	}
+
+	// tunnel -> server, plus control messages from the gateway
+	upDone := make(chan struct{})
+	go func() {
+		defer close(upDone)
+		var hs []byte // the client's first bytes until the handshake frame is complete
+		sentTracker := false
+		for {
+			tc.SetReadDeadline(time.Now().Add(o.Idle))
+			typ, p, err := r.Next()
+			if err != nil {
+				if !sentTracker {
+					trackerC <- mc.NewTracker(nil)
+				}
+				fail(err)
+				return
+			}
+			switch typ {
+			case wire.TRaw:
+				if !sentTracker {
+					hs = append(hs, p...)
+					if f, ok := firstFrame(hs); ok || len(hs) > 4096 {
+						trackerC <- mc.NewTracker(f)
+						sentTracker = true
+						hs = nil
+					}
+				}
+				if _, err := srv.Write(p); err != nil {
+					fail(err)
+					return
+				}
+			case wire.TAck:
+				seq, err := wire.ParseSeq(p)
+				if err != nil {
+					fail(err)
+					return
+				}
+				pmu.Lock()
+				for s, f := range pending {
+					if s <= seq {
+						held -= len(f.frame)
+						delete(pending, s)
+					}
+				}
+				pmu.Unlock()
+			case wire.TWant:
+				seq, err := wire.ParseSeq(p)
+				if err != nil {
+					fail(err)
+					return
+				}
+				pmu.Lock()
+				f, ok := pending[seq]
+				pmu.Unlock()
+				if !ok {
+					fail(wire.ErrProtocol)
+					return
+				}
+				o.Stats.Wants.Add(1)
+				o.Known.Forget(f.key)
+				o.Stats.Datas.Add(1)
+				o.Stats.DataBytes.Add(uint64(len(f.frame)))
+				if err := w.Send(wire.TData, wire.DataHeader(seq, f.key), f.frame); err != nil {
+					fail(err)
+					return
+				}
+			case wire.TStored:
+				if len(p) != 32 {
+					fail(wire.ErrProtocol)
+					return
+				}
+				var k [32]byte
+				copy(k[:], p)
+				o.Known.Add(k)
+			case wire.TClose:
+				if !sentTracker { // the client never completed a handshake
+					f, _ := firstFrame(hs)
+					trackerC <- mc.NewTracker(f)
+					sentTracker, hs = true, nil
+				}
+				if t, ok := srv.(*net.TCPConn); ok {
+					t.CloseWrite()
+				}
+			default:
+				fail(wire.ErrProtocol)
+				return
+			}
+		}
+	}()
+
+	// server -> tunnel; without a client handshake in time, relay unparsed
+	var tr *mc.Tracker
+	select {
+	case tr = <-trackerC:
+	case <-time.After(o.Handshake):
+		tr = mc.NewTracker(nil)
+	}
+	if tr.Off() {
+		o.Stats.PassthroughConns.Add(1)
+	} else {
+		o.Stats.TrackedConns.Add(1)
+	}
+	br := bufio.NewReaderSize(srv, 256<<10)
+	var raw []byte
+	var seq uint64
+	flush := func() error {
+		if len(raw) == 0 {
+			return nil
+		}
+		o.Stats.RawBytes.Add(uint64(len(raw)))
+		err := w.Send(wire.TRaw, raw)
+		raw = raw[:0]
+		return err
+	}
+	var err2 error
+	for err2 == nil {
+		if tr.Off() {
+			if err := flush(); err != nil {
+				err2 = err
+				break
+			}
+			buf := make([]byte, 32<<10)
+			n, err := br.Read(buf)
+			if n > 0 {
+				o.Stats.RawBytes.Add(uint64(n))
+				if err := w.Send(wire.TRaw, buf[:n]); err != nil {
+					err2 = err
+					break
+				}
+			}
+			if err != nil {
+				err2 = err
+			}
+			continue
+		}
+		frame, err := readFrameKeep(br, tr)
+		if err != nil {
+			raw = append(raw, frame...) // bytes read before the stream ended
+			err2 = err
+			break
+		}
+		if frame == nil { // tracker turned off before consuming anything
+			continue
+		}
+		if tr.Frame(frame) && len(frame) >= o.MinChunk {
+			if err := flush(); err != nil {
+				err2 = err
+				break
+			}
+			key := sha256.Sum256(frame)
+			seq++
+			pmu.Lock()
+			useRef := o.Known.Has(key) && held+len(frame) <= o.HoldMax
+			if useRef {
+				pending[seq] = pendingFrame{key, frame}
+				held += len(frame)
+			}
+			pmu.Unlock()
+			if useRef {
+				o.Stats.Refs.Add(1)
+				o.Stats.RefBytes.Add(uint64(len(frame)))
+				err2 = w.Send(wire.TRef, wire.RefPayload(seq, key, len(frame)))
+			} else {
+				o.Stats.Datas.Add(1)
+				o.Stats.DataBytes.Add(uint64(len(frame)))
+				err2 = w.Send(wire.TData, wire.DataHeader(seq, key), frame)
+			}
+			continue
+		}
+		raw = append(raw, frame...)
+		if len(raw) >= 32<<10 || br.Buffered() == 0 {
+			err2 = flush()
+		}
+	}
+	if err := flush(); err != nil && err2 == io.EOF {
+		err2 = err
+	}
+	if errors.Is(err2, io.EOF) {
+		// the server closed: tell the gateway, keep answering its WANTs
+		// until it closes or the grace time passes
+		w.Send(wire.TClose)
+		select {
+		case <-upDone:
+		case <-time.After(10 * time.Second):
+		}
+	}
+	fail(err2)
+	<-upDone
+	if failErr != nil && !isClosedErr(failErr) {
+		o.Logger.Debug("tunnel ended", "err", failErr)
+	}
+}
+
+type pendingFrame struct {
+	key   [32]byte
+	frame []byte
+}
+
+// firstFrame returns the first complete frame of b, if any.
+func firstFrame(b []byte) ([]byte, bool) {
+	l, n := 0, 0
+	for i := 0; i < len(b) && i < 3; i++ {
+		l |= int(b[i]&0x7f) << (7 * i)
+		n = i + 1
+		if b[i]&0x80 == 0 {
+			if l == 0 || n+l > len(b) {
+				return nil, false
+			}
+			return b[:n+l], true
+		}
+	}
+	return nil, false
+}
+
+// readFrameKeep reads one frame without losing bytes: if the next bytes are
+// not a valid frame header, the tracker is switched off and nothing is
+// consumed (the caller continues in passthrough).
+func readFrameKeep(br *bufio.Reader, tr *mc.Tracker) ([]byte, error) {
+	if _, err := br.Peek(1); err != nil {
+		return nil, err
+	}
+	l, n := 0, 0
+	for i := 0; i < 3; i++ {
+		b, err := br.Peek(i + 1)
+		if err != nil {
+			if errors.Is(err, io.EOF) && len(b) > 0 {
+				tr.Frame(nil) // incomplete header at EOF: give up tracking
+				return nil, nil
+			}
+			return nil, err
+		}
+		l |= int(b[i]&0x7f) << (7 * i)
+		n = i + 1
+		if b[i]&0x80 == 0 {
+			break
+		}
+		if i == 2 {
+			tr.Frame(nil) // longer than Minecraft allows
+			return nil, nil
+		}
+	}
+	if l == 0 || n+l > mc.MaxFrame {
+		tr.Frame(nil)
+		return nil, nil
+	}
+	f := make([]byte, n+l)
+	if k, err := io.ReadFull(br, f); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			err = io.EOF // the server closed mid-frame: forward what came, then end
+		}
+		return f[:k], err
+	}
+	return f, nil
+}
+
+func isClosedErr(err error) bool {
+	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF)
+}

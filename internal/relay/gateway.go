@@ -1,0 +1,347 @@
+package relay
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"fcns/internal/store"
+	"fcns/internal/wire"
+)
+
+// Gateway runs on the VPS: it accepts connections from the proxy (Velocity),
+// opens one tunnel connection to the origin for each, and rebuilds the
+// server's byte stream from RAW bytes, its persistent cache (REF) and
+// full frames (DATA, which it caches).
+type Gateway struct {
+	OriginAddr string
+	PSK        []byte
+	Store      store.Store
+	Epoch      [16]byte      // identifies Store's contents; see LoadEpoch
+	MaxConns   int           // concurrent connections (default 64)
+	QueueMax   int           // bytes buffered while waiting for a missing object (default 8 MiB)
+	Idle       time.Duration // close a connection silent for this long (default 90 s)
+	Handshake  time.Duration // tunnel handshake limit (default 10 s)
+	Logger     *slog.Logger
+
+	Stats GatewayStats
+
+	mu     sync.Mutex
+	ln     net.Listener
+	conns  map[net.Conn]struct{}
+	wg     sync.WaitGroup
+	closed bool
+}
+
+// GatewayStats are cumulative counters.
+type GatewayStats struct {
+	Conns, Rejected, Errors  atomic.Uint64
+	RefHits, RefHitBytes     atomic.Uint64 // references answered from the cache
+	RefMisses                atomic.Uint64 // references that needed a WANT
+	Datas, DataBytes, Stored atomic.Uint64
+	StoreErrors, Corrupt     atomic.Uint64
+	ToClient, FromClient     atomic.Uint64
+}
+
+// LoadEpoch returns the epoch stored in dir (the cache directory), creating
+// one for a new cache.
+func LoadEpoch(dir string) ([16]byte, error) {
+	var e [16]byte
+	p := filepath.Join(dir, "gateway.epoch")
+	if b, err := os.ReadFile(p); err == nil && len(b) == 16 {
+		copy(e[:], b)
+		return e, nil
+	}
+	rand.Read(e[:])
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return e, err
+	}
+	return e, os.WriteFile(p, e[:], 0o600)
+}
+
+func (g *Gateway) defaults() {
+	if g.MaxConns <= 0 {
+		g.MaxConns = 64
+	}
+	if g.QueueMax <= 0 {
+		g.QueueMax = 8 << 20
+	}
+	if g.Idle <= 0 {
+		g.Idle = 90 * time.Second
+	}
+	if g.Handshake <= 0 {
+		g.Handshake = wire.HandshakeTimeout
+	}
+	if g.Logger == nil {
+		g.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+}
+
+// Serve accepts proxy connections until Close.
+func (g *Gateway) Serve(ln net.Listener) error {
+	g.defaults()
+	if len(g.PSK) < 16 {
+		return errors.New("relay: pre-shared key must be at least 16 bytes")
+	}
+	if g.Store == nil {
+		return errors.New("relay: gateway needs a store")
+	}
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return errClosed
+	}
+	g.ln, g.conns = ln, make(map[net.Conn]struct{})
+	g.mu.Unlock()
+	sem := make(chan struct{}, g.MaxConns)
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			g.mu.Lock()
+			closed := g.closed
+			g.mu.Unlock()
+			if closed {
+				return nil
+			}
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				continue
+			}
+			return err
+		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			g.Stats.Rejected.Add(1)
+			g.Logger.Warn("connection refused: limit", "max", g.MaxConns)
+			c.Close()
+			continue
+		}
+		if !g.track(c) {
+			<-sem
+			c.Close()
+			continue
+		}
+		g.wg.Add(1)
+		go func() {
+			defer g.wg.Done()
+			defer func() { <-sem }()
+			defer g.untrack(c)
+			g.handle(c)
+		}()
+	}
+}
+
+func (g *Gateway) track(c net.Conn) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return false
+	}
+	g.conns[c] = struct{}{}
+	return true
+}
+
+func (g *Gateway) untrack(c net.Conn) {
+	g.mu.Lock()
+	delete(g.conns, c)
+	g.mu.Unlock()
+	c.Close()
+}
+
+// Close stops accepting, waits up to grace for connections, then closes the
+// rest. The caller closes the store afterwards.
+func (g *Gateway) Close(grace time.Duration) {
+	g.mu.Lock()
+	g.closed = true
+	if g.ln != nil {
+		g.ln.Close()
+	}
+	g.mu.Unlock()
+	done := make(chan struct{})
+	go func() { g.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(grace):
+		g.mu.Lock()
+		for c := range g.conns {
+			c.Close()
+		}
+		g.mu.Unlock()
+		<-done
+	}
+}
+
+type queued struct {
+	typ byte
+	p   []byte
+}
+
+func (g *Gateway) handle(cc net.Conn) {
+	g.Stats.Conns.Add(1)
+	tc, err := net.DialTimeout("tcp", g.OriginAddr, 5*time.Second)
+	if err != nil {
+		g.Stats.Errors.Add(1)
+		g.Logger.Warn("origin unreachable", "err", err)
+		return
+	}
+	defer tc.Close()
+	keys, err := wire.ClientHandshake(tc, g.PSK, g.Epoch, g.Handshake)
+	if err != nil {
+		g.Stats.Errors.Add(1)
+		g.Logger.Warn("tunnel handshake failed", "err", err)
+		return
+	}
+	w := wire.NewWriter(tc, keys.Send)
+	r := wire.NewReader(tc, keys.Recv)
+	var once sync.Once
+	stop := func() { once.Do(func() { tc.Close(); cc.Close() }) }
+
+	// client -> tunnel
+	upDone := make(chan struct{})
+	go func() {
+		defer close(upDone)
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := cc.Read(buf)
+			if n > 0 {
+				g.Stats.FromClient.Add(uint64(n))
+				if w.Send(wire.TRaw, buf[:n]) != nil {
+					stop()
+					return
+				}
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					w.Send(wire.TClose)
+					return
+				}
+				stop()
+				return
+			}
+		}
+	}()
+
+	// tunnel -> client: messages in order; a missing object stalls this
+	// connection only, until the origin's DATA for it arrives
+	var (
+		queue     []queued
+		queueSize int
+		waiting   bool
+		waitSeq   uint64
+	)
+	write := func(b []byte) error {
+		_, err := cc.Write(b)
+		g.Stats.ToClient.Add(uint64(len(b)))
+		return err
+	}
+	// process handles one message; done reports a clean end (CLOSE)
+	process := func(typ byte, p []byte) (done bool, err error) {
+		switch typ {
+		case wire.TRaw:
+			return false, write(p)
+		case wire.TRef:
+			seq, key, n, err := wire.ParseRef(p)
+			if err != nil {
+				return false, err
+			}
+			data, gerr := g.Store.Get(key) // verified: SHA-256(data) == key
+			if gerr == nil && len(data) == n {
+				g.Stats.RefHits.Add(1)
+				g.Stats.RefHitBytes.Add(uint64(n))
+				if err := write(data); err != nil {
+					return false, err
+				}
+				return false, w.Send(wire.TAck, wire.SeqPayload(seq))
+			}
+			if errors.Is(gerr, store.ErrCorrupt) {
+				g.Stats.Corrupt.Add(1)
+			}
+			g.Stats.RefMisses.Add(1)
+			waiting, waitSeq = true, seq
+			return false, w.Send(wire.TWant, wire.SeqPayload(seq))
+		case wire.TData:
+			seq, key, body, err := wire.ParseData(p)
+			if err != nil {
+				return false, err
+			}
+			if sha256.Sum256(body) != key {
+				return false, wire.ErrProtocol // never cache or send mislabelled data
+			}
+			if err := write(body); err != nil {
+				return false, err
+			}
+			g.Stats.Datas.Add(1)
+			g.Stats.DataBytes.Add(uint64(len(body)))
+			if _, perr := g.Store.Put(body); perr == nil {
+				g.Stats.Stored.Add(1)
+				if err := w.Send(wire.TStored, key[:]); err != nil {
+					return false, err
+				}
+			} else {
+				g.Stats.StoreErrors.Add(1)
+			}
+			return false, w.Send(wire.TAck, wire.SeqPayload(seq))
+		case wire.TClose:
+			if t, ok := cc.(*net.TCPConn); ok {
+				t.CloseWrite()
+			}
+			return true, nil
+		}
+		return false, wire.ErrProtocol
+	}
+
+	var err2 error
+	ended := false
+	for err2 == nil && !ended {
+		tc.SetReadDeadline(time.Now().Add(g.Idle))
+		typ, p, err := r.Next()
+		if err != nil {
+			err2 = err
+			break
+		}
+		if waiting {
+			if typ == wire.TData {
+				if seq, _, _, perr := wire.ParseData(p); perr == nil && seq == waitSeq {
+					waiting = false
+					if ended, err2 = process(typ, p); err2 != nil || ended {
+						break
+					}
+					// drain what arrived meanwhile, in order
+					for len(queue) > 0 && !waiting && err2 == nil && !ended {
+						q := queue[0]
+						queue = queue[1:]
+						queueSize -= len(q.p)
+						ended, err2 = process(q.typ, q.p)
+					}
+					continue
+				}
+			}
+			queue = append(queue, queued{typ, p})
+			queueSize += len(p)
+			if queueSize > g.QueueMax {
+				err2 = errors.New("relay: too much data queued behind a missing object")
+			}
+			continue
+		}
+		ended, err2 = process(typ, p)
+	}
+	if ended {
+		// the server side is done; let the client read the rest and close
+		cc.SetReadDeadline(time.Now().Add(2 * time.Second))
+		<-upDone
+	} else if err2 != nil && !isClosedErr(err2) {
+		g.Stats.Errors.Add(1)
+		g.Logger.Debug("connection ended", "err", err2)
+	}
+	stop()
+	<-upDone
+}
