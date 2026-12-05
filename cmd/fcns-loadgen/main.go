@@ -114,6 +114,11 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	// build every area before accepting: generation (~20 ms per area,
+	// serialized) must not count against whichever relay is measured first
+	for a := 0; a < *areas; a++ {
+		area(a)
+	}
 	fmt.Fprintln(os.Stderr, "fcns-loadgen server listening", ln.Addr())
 	for {
 		c, err := ln.Accept()
@@ -150,12 +155,13 @@ type result struct {
 	Bytes                             int64
 	Seconds                           float64
 	P50ms, P95ms, MaxMs               float64
+	FirstP50ms, FirstMaxMs            float64 // dial to the first byte
 	Mismatches, Errors                int
 }
 
 func client() error {
 	var mu sync.Mutex
-	var lat []time.Duration
+	var lat, firsts []time.Duration
 	res := result{Sessions: *sessions, Parallel: *parallel, Areas: *areas, Chunks: *chunks}
 	want := make([][32]byte, *areas)
 	for a := range want {
@@ -185,11 +191,16 @@ func client() error {
 			// shaper closes both sides when one ends
 			c.SetReadDeadline(time.Now().Add(120 * time.Second))
 			got := make([]byte, len(area(a)))
-			_, err = io.ReadFull(c, got)
+			_, err = io.ReadFull(c, got[:1])
+			first := time.Since(t)
+			if err == nil {
+				_, err = io.ReadFull(c, got[1:])
+			}
 			d := time.Since(t)
 			mu.Lock()
 			defer mu.Unlock()
 			lat = append(lat, d)
+			firsts = append(firsts, first)
 			res.Bytes += int64(len(got))
 			if err != nil {
 				res.Errors++
@@ -204,6 +215,8 @@ func client() error {
 	if n := len(lat); n > 0 {
 		ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1e3 }
 		res.P50ms, res.P95ms, res.MaxMs = ms(lat[n/2]), ms(lat[(n-1)*95/100]), ms(lat[n-1])
+		sort.Slice(firsts, func(i, j int) bool { return firsts[i] < firsts[j] })
+		res.FirstP50ms, res.FirstMaxMs = ms(firsts[n/2]), ms(firsts[n-1])
 	}
 	b, _ := json.Marshal(res)
 	fmt.Println(string(b))
