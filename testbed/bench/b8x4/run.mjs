@@ -1181,21 +1181,28 @@ async function scenarioFcnsBase(ctx) {
   const a = `${ctx.prefix}a`;
   const q = QUIET(ctx.rate);
   ctx.expectBots = 1;
-  const join = async (t0) => {
+  // S9M5: chat round trips (1 per second, 15) while chunks load
+  const chunksWithChat = async (t0, chat) => {
+    const c = bot('chunks', { names: [a], since: t0, quietMs: q, timeoutMs: 400000 }, 450000);
+    if (!chat) return { chunks: (await c)[0] };
+    const [cc, ch] = await Promise.all([c, bot('chat', { name: a, n: 15, intervalMs: 1000, timeoutMs: 30000 }, 90000)]);
+    return { chunks: cc[0], chat: ch };
+  };
+  const join = async (t0, chat = false) => {
     const [c] = await bot('connect', { names: [a], port: ctx.port, vd: 8, timeoutMs: 120000 });
     if (!c.ok) throw new Error(c.err);
-    return { login: c, chunks: (await bot('chunks', { names: [a], since: t0, quietMs: q, timeoutMs: 400000 }, 450000))[0] };
+    return { login: c, ...(await chunksWithChat(t0, chat)) };
   };
   await step(ctx, 'F1_first_join', async (t0) => { const r = await join(t0); await tp(a, spots.spawn); await bot('chunks', { names: [a], since: Date.now(), quietMs: q, timeoutMs: 400000 }, 450000); return r; });
   await step(ctx, 'F2_relogin', async (t0) => { await bot('quit', { names: [a] }); return join(t0); });
-  await step(ctx, 'F3a_new_area', async (t0) => { await tp(a, spots.area1); return (await bot('chunks', { names: [a], since: t0, quietMs: q, timeoutMs: 400000 }, 450000))[0]; });
-  await step(ctx, 'F3b_revisit', async (t0) => { await tp(a, spots.spawn); return (await bot('chunks', { names: [a], since: t0, quietMs: q, timeoutMs: 400000 }, 450000))[0]; });
+  await step(ctx, 'F3a_new_area', async (t0) => { await tp(a, spots.area1); return chunksWithChat(t0, true); });
+  await step(ctx, 'F3b_revisit', async (t0) => { await tp(a, spots.spawn); return chunksWithChat(t0, true); });
   await bot('quit', { names: [a] });
   if (ctx.fcn) await restartFCN(['gateway'], ctx.dir);
-  await step(ctx, 'F4_relogin_after_vps_restart', join);
+  await step(ctx, 'F4_relogin_after_vps_restart', (t0) => join(t0, true));
   await bot('quit', { names: [a] });
   if (ctx.fcn) await restartFCN(['gateway', 'origin'], ctx.dir);
-  await step(ctx, 'F5_relogin_after_both_restart', join);
+  await step(ctx, 'F5_relogin_after_both_restart', (t0) => join(t0, true));
   await bot('quit', { names: [a] });
 }
 async function planFcnsBase(modes, reps) {
