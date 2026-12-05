@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fcns/internal/mc"
 	"fcns/internal/store"
 	"fcns/internal/wire"
 )
@@ -43,6 +44,7 @@ type Gateway struct {
 
 // GatewayStats are cumulative counters.
 type GatewayStats struct {
+	Wire                     [wire.TypeCount]atomic.Uint64 // tunnel bytes sent, per message type
 	Conns, Rejected, Errors  atomic.Uint64
 	RefHits, RefHitBytes     atomic.Uint64 // references answered from the cache
 	RefMisses                atomic.Uint64 // references that needed a WANT
@@ -201,6 +203,7 @@ func (g *Gateway) handle(cc net.Conn) {
 		return
 	}
 	w := wire.NewWriter(tc, keys.Send)
+	w.Count = &g.Stats.Wire
 	r := wire.NewReader(tc, keys.Recv)
 	var once sync.Once
 	stop := func() { once.Do(func() { tc.Close(); cc.Close() }) }
@@ -238,6 +241,32 @@ func (g *Gateway) handle(cc net.Conn) {
 		waiting   bool
 		waitSeq   uint64
 	)
+	// ACK and STORED are deferred and sent together when the tunnel has
+	// nothing more buffered (or enough is pending), not once per object
+	var (
+		ackSeq   uint64
+		ackN     int
+		ackBytes int
+		stored   []byte
+	)
+	flushCtl := func() error {
+		if len(stored) > 0 {
+			if err := w.Send(wire.TStored, stored); err != nil {
+				return err
+			}
+			stored = stored[:0]
+		}
+		if ackN > 0 {
+			ackN, ackBytes = 0, 0
+			return w.Send(wire.TAck, wire.SeqPayload(ackSeq))
+		}
+		return nil
+	}
+	ack := func(seq uint64, n int) {
+		ackSeq = seq
+		ackN++
+		ackBytes += n
+	}
 	write := func(b []byte) error {
 		_, err := cc.Write(b)
 		g.Stats.ToClient.Add(uint64(len(b)))
@@ -260,13 +289,17 @@ func (g *Gateway) handle(cc net.Conn) {
 				if err := write(data); err != nil {
 					return false, err
 				}
-				return false, w.Send(wire.TAck, wire.SeqPayload(seq))
+				ack(seq, n)
+				return false, nil
 			}
 			if errors.Is(gerr, store.ErrCorrupt) {
 				g.Stats.Corrupt.Add(1)
 			}
 			g.Stats.RefMisses.Add(1)
 			waiting, waitSeq = true, seq
+			if err := flushCtl(); err != nil {
+				return false, err
+			}
 			return false, w.Send(wire.TWant, wire.SeqPayload(seq))
 		case wire.TData:
 			seq, key, body, err := wire.ParseData(p)
@@ -283,14 +316,16 @@ func (g *Gateway) handle(cc net.Conn) {
 			g.Stats.DataBytes.Add(uint64(len(body)))
 			if _, perr := g.Store.Put(body); perr == nil {
 				g.Stats.Stored.Add(1)
-				if err := w.Send(wire.TStored, key[:]); err != nil {
-					return false, err
-				}
+				stored = append(stored, key[:]...)
 			} else {
 				g.Stats.StoreErrors.Add(1)
 			}
-			return false, w.Send(wire.TAck, wire.SeqPayload(seq))
+			ack(seq, len(body))
+			return false, nil
 		case wire.TClose:
+			if err := flushCtl(); err != nil {
+				return false, err
+			}
 			if t, ok := cc.(*net.TCPConn); ok {
 				t.CloseWrite()
 			}
@@ -301,19 +336,14 @@ func (g *Gateway) handle(cc net.Conn) {
 
 	var err2 error
 	ended := false
-	for err2 == nil && !ended {
-		tc.SetReadDeadline(time.Now().Add(g.Idle))
-		typ, p, err := r.Next()
-		if err != nil {
-			err2 = err
-			break
-		}
+	// one handles a message (or one item of a batch) in stream order
+	one := func(typ byte, p []byte) {
 		if waiting {
 			if typ == wire.TData {
 				if seq, _, _, perr := wire.ParseData(p); perr == nil && seq == waitSeq {
 					waiting = false
 					if ended, err2 = process(typ, p); err2 != nil || ended {
-						break
+						return
 					}
 					// drain what arrived meanwhile, in order
 					for len(queue) > 0 && !waiting && err2 == nil && !ended {
@@ -322,7 +352,7 @@ func (g *Gateway) handle(cc net.Conn) {
 						queueSize -= len(q.p)
 						ended, err2 = process(q.typ, q.p)
 					}
-					continue
+					return
 				}
 			}
 			queue = append(queue, queued{typ, p})
@@ -330,9 +360,39 @@ func (g *Gateway) handle(cc net.Conn) {
 			if queueSize > g.QueueMax {
 				err2 = errors.New("relay: too much data queued behind a missing object")
 			}
-			continue
+			return
 		}
 		ended, err2 = process(typ, p)
+	}
+	for err2 == nil && !ended {
+		tc.SetReadDeadline(time.Now().Add(g.Idle))
+		typ, p, err := r.Next()
+		if err != nil {
+			err2 = err
+			break
+		}
+		if typ == wire.TBatch {
+			items, perr := wire.ParseBatch(p, mc.MaxFrame)
+			if perr != nil {
+				err2 = perr
+				break
+			}
+			for _, it := range items {
+				if err2 != nil || ended {
+					break
+				}
+				if it.Ref {
+					one(wire.TRef, wire.RefPayload(it.Seq, it.Key, it.N))
+				} else {
+					one(wire.TRaw, it.Data)
+				}
+			}
+		} else {
+			one(typ, p)
+		}
+		if err2 == nil && (r.Buffered() == 0 || ackN >= 64 || ackBytes >= 1<<20) {
+			err2 = flushCtl()
+		}
 	}
 	if ended {
 		// the server side is done; let the client read the rest and close

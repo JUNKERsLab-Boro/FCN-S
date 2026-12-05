@@ -63,10 +63,11 @@ func run(path string) error {
 		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger}
 	statsdump.Install(logger, func() any {
 		gs, cs := &g.Stats, st.Stats()
-		return map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),
+		m := map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),
 			"RefMisses": gs.RefMisses.Load(), "Datas": gs.Datas.Load(), "DataBytes": gs.DataBytes.Load(), "Stored": gs.Stored.Load(),
 			"StoreErrors": gs.StoreErrors.Load(), "Corrupt": gs.Corrupt.Load(), "ToClient": gs.ToClient.Load(),
 			"FromClient": gs.FromClient.Load(), "CacheObjects": uint64(cs.Objects), "CacheDiskBytes": uint64(cs.DiskBytes)}
+		return relay.AddWireCounts(m, &g.Stats.Wire)
 	})
 	s := st.Stats()
 	logger.Info("fcns-gateway listening", "listen", ln.Addr().String(), "origin", gc.OriginAddr,

@@ -1,4 +1,4 @@
-// Package wire is the FCN-S tunnel protocol (version 1) between the gateway
+// Package wire is the FCN-S tunnel protocol (version 2) between the gateway
 // (VPS) and the origin (home). It is not compatible with FCN v2/v3/v4.
 //
 // One TCP connection per player connection. Handshake (pre-shared key):
@@ -30,11 +30,12 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	Version    = 1
+	Version    = 2 // 2: BATCH, multi-key STORED, deferred ACK (v1 peers are refused)
 	MaxPayload = 8<<20 + 64
 	macLen     = 16
 )
@@ -48,7 +49,87 @@ const (
 	TWant   = 5 // gateway->origin: seq u64: the object of that REF is missing, send DATA
 	TStored = 6 // gateway->origin: key [32]: now cached
 	TClose  = 7 // no more application bytes from the sender
+	// TBatch: origin->gateway: first seq u64 | items, in stream order; an
+	// item is 0x01 | length uvarint | bytes (application bytes, like RAW) or
+	// 0x02 | key [32] | length uvarint (a REF; the batch's REFs take
+	// consecutive sequence numbers from first seq). Saves the per-message
+	// header and MAC on the many small packets between chunks.
+	TBatch = 8
 )
+
+// Batch item kinds.
+const (
+	ItemRaw = 1
+	ItemRef = 2
+)
+
+// BatchItem is one decoded item of a BATCH message.
+type BatchItem struct {
+	Ref  bool
+	Seq  uint64   // Ref only
+	Key  [32]byte // Ref only
+	N    int      // Ref only: object length
+	Data []byte   // raw bytes (aliases the payload)
+}
+
+// AppendRawItem / AppendRefItem build a BATCH payload (after an 8-byte
+// first-seq header).
+func AppendRawItem(b, data []byte) []byte {
+	b = append(b, ItemRaw)
+	b = binary.AppendUvarint(b, uint64(len(data)))
+	return append(b, data...)
+}
+
+func AppendRefItem(b []byte, key [32]byte, n int) []byte {
+	b = append(b, ItemRef)
+	b = append(b, key[:]...)
+	return binary.AppendUvarint(b, uint64(n))
+}
+
+// ParseBatch decodes a BATCH payload. maxRef bounds a referenced object's
+// length. Empty items, unknown kinds and truncated items are errors.
+func ParseBatch(p []byte, maxRef int) ([]BatchItem, error) {
+	if len(p) < 8 {
+		return nil, ErrProtocol
+	}
+	seq := binary.BigEndian.Uint64(p)
+	p = p[8:]
+	var items []BatchItem
+	for len(p) > 0 {
+		kind := p[0]
+		p = p[1:]
+		switch kind {
+		case ItemRaw:
+			n, k := binary.Uvarint(p)
+			if k <= 0 || n == 0 || n > uint64(len(p)-k) {
+				return nil, ErrProtocol
+			}
+			items = append(items, BatchItem{Data: p[k : k+int(n)]})
+			p = p[k+int(n):]
+		case ItemRef:
+			if len(p) < 32 {
+				return nil, ErrProtocol
+			}
+			var it BatchItem
+			it.Ref, it.Seq = true, seq
+			copy(it.Key[:], p)
+			n, k := binary.Uvarint(p[32:])
+			if k <= 0 || n == 0 || n > uint64(maxRef) {
+				return nil, ErrProtocol
+			}
+			it.N = int(n)
+			items = append(items, it)
+			p = p[32+k:]
+			seq++
+		default:
+			return nil, ErrProtocol
+		}
+	}
+	if len(items) == 0 {
+		return nil, ErrProtocol
+	}
+	return items, nil
+}
 
 var (
 	magic       = []byte("FCNS")
@@ -157,7 +238,16 @@ type Writer struct {
 	key []byte
 	n   uint64
 	err error
+	// Count, if set, accumulates the bytes written per message type,
+	// header and MAC included (measurement only).
+	Count *[TypeCount]atomic.Uint64
 }
+
+// TypeCount bounds message type numbers (for counters).
+const TypeCount = 16
+
+// Overhead is the framing cost of one message: type, length and MAC.
+const Overhead = 5 + macLen
 
 func NewWriter(w io.Writer, key []byte) *Writer {
 	return &Writer{w: bufio.NewWriterSize(w, 64<<10), key: key}
@@ -193,6 +283,9 @@ func (w *Writer) Send(typ byte, parts ...[]byte) error {
 	}
 	w.w.Write(m.Sum(nil)[:macLen])
 	w.n++
+	if w.Count != nil && int(typ) < TypeCount {
+		w.Count[typ].Add(uint64(Overhead + n))
+	}
 	if w.err = w.w.Flush(); w.err != nil {
 		return w.err
 	}
@@ -209,6 +302,9 @@ type Reader struct {
 func NewReader(r io.Reader, key []byte) *Reader {
 	return &Reader{r: bufio.NewReaderSize(r, 64<<10), key: key}
 }
+
+// Buffered reports bytes already received but not yet returned.
+func (r *Reader) Buffered() int { return r.r.Buffered() }
 
 // Next returns the next message. The payload is freshly allocated.
 func (r *Reader) Next() (byte, []byte, error) {

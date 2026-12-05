@@ -158,6 +158,7 @@ type rig struct {
 	store    *store.Pack
 	cacheDir string
 	knownF   string
+	queueMax int // gateway QueueMax for the next startGateway
 }
 
 func storeCfg(dir string) store.Config {
@@ -212,7 +213,7 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep}
+	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax}
 	go r.gw.Serve(ln)
 }
 

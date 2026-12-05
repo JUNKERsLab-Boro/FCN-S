@@ -57,10 +57,11 @@ func run(path string) error {
 	// AppIn: bytes read from the server; WireOut: bytes sent to the gateway
 	statsdump.Install(logger, func() any {
 		s := &o.Stats
-		return map[string]uint64{"AppIn": s.RawBytes.Load() + s.RefBytes.Load() + s.DataBytes.Load() - wantBytes(s),
+		m := map[string]uint64{"AppIn": s.RawBytes.Load() + s.RefBytes.Load() + s.DataBytes.Load() - wantBytes(s),
 			"WireOut": s.WireOut.Load(), "RawBytes": s.RawBytes.Load(), "Refs": s.Refs.Load(), "RefBytes": s.RefBytes.Load(),
 			"Datas": s.Datas.Load(), "DataBytes": s.DataBytes.Load(), "Wants": s.Wants.Load(), "Conns": s.Conns.Load(),
 			"Known": uint64(known.Len())}
+		return relay.AddWireCounts(m, &o.Stats.Wire)
 	})
 	logger.Info("fcns-origin listening", "listen", ln.Addr().String(), "target", oc.TargetAddr, "known", known.Len())
 	sig := make(chan os.Signal, 1)

@@ -4,11 +4,15 @@ import (
 	"bufio"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+
+	"fcns/internal/wire"
 )
 
 // Known is the origin's record of which objects the gateway confirmed it
@@ -158,3 +162,21 @@ func (k *Known) Save() error {
 }
 
 var errClosed = errors.New("relay: closed")
+
+// wireNames names message types for counters.
+var wireNames = map[int]string{wire.TRaw: "Raw", wire.TRef: "Ref", wire.TData: "Data", wire.TAck: "Ack",
+	wire.TWant: "Want", wire.TStored: "Stored", wire.TClose: "Close"}
+
+// AddWireCounts adds the per-type tunnel byte counters to m as Wire<Type>.
+func AddWireCounts(m map[string]uint64, c *[wire.TypeCount]atomic.Uint64) map[string]uint64 {
+	for t := range c {
+		if v := c[t].Load(); v > 0 {
+			name, ok := wireNames[t]
+			if !ok {
+				name = fmt.Sprint(t)
+			}
+			m["Wire"+name] = v
+		}
+	}
+	return m
+}

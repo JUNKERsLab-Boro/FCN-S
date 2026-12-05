@@ -3,6 +3,7 @@ package relay
 import (
 	"bufio"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -42,6 +43,7 @@ type Origin struct {
 
 // OriginStats are cumulative counters.
 type OriginStats struct {
+	Wire                           [wire.TypeCount]atomic.Uint64 // tunnel bytes sent, per message type
 	Conns, Rejected, Errors        atomic.Uint64
 	RawBytes                       atomic.Uint64 // application bytes sent as RAW (both directions' server side: to gateway)
 	Refs, RefBytes                 atomic.Uint64 // references sent and the bytes they stood for
@@ -193,6 +195,7 @@ func (o *Origin) handle(tc net.Conn) {
 	}
 	o.Known.Epoch(epoch)
 	w := wire.NewWriter(countWriter{tc, &o.Stats.WireOut}, keys.Send)
+	w.Count = &o.Stats.Wire
 	r := wire.NewReader(tc, keys.Recv)
 	srv, err := net.DialTimeout("tcp", o.Target, 5*time.Second)
 	if err != nil {
@@ -288,14 +291,16 @@ func (o *Origin) handle(tc net.Conn) {
 					fail(err)
 					return
 				}
-			case wire.TStored:
-				if len(p) != 32 {
+			case wire.TStored: // one or more keys
+				if len(p) == 0 || len(p)%32 != 0 {
 					fail(wire.ErrProtocol)
 					return
 				}
-				var k [32]byte
-				copy(k[:], p)
-				o.Known.Add(k)
+				for ; len(p) > 0; p = p[32:] {
+					var k [32]byte
+					copy(k[:], p)
+					o.Known.Add(k)
+				}
 			case wire.TClose:
 				if !sentTracker { // the client never completed a handshake
 					f, _ := firstFrame(hs)
@@ -325,16 +330,40 @@ func (o *Origin) handle(tc net.Conn) {
 		o.Stats.TrackedConns.Add(1)
 	}
 	br := bufio.NewReaderSize(srv, 256<<10)
-	var raw []byte
+	// batch: application bytes and REFs in stream order (wire.TBatch),
+	// sent whenever the server has nothing more buffered, so batching adds
+	// no waiting
+	// a batch without REFs goes out as plain RAW (rawOnly), saving the
+	// batch header on the cold path, where every chunk is a DATA
+	var batch, rawOnly []byte
+	var batchRefs, batchRefBytes int
 	var seq uint64
 	flush := func() error {
-		if len(raw) == 0 {
+		if len(batch) == 0 {
 			return nil
 		}
-		o.Stats.RawBytes.Add(uint64(len(raw)))
-		err := w.Send(wire.TRaw, raw)
-		raw = raw[:0]
+		var err error
+		if batchRefs == 0 {
+			err = w.Send(wire.TRaw, rawOnly)
+		} else {
+			err = w.Send(wire.TBatch, batch)
+		}
+		batch, rawOnly, batchRefs, batchRefBytes = batch[:0], rawOnly[:0], 0, 0
 		return err
+	}
+	start := func() {
+		if len(batch) == 0 { // the batch's REFs number from the next seq
+			batch = binary.BigEndian.AppendUint64(batch, seq+1)
+		}
+	}
+	addRaw := func(b []byte) {
+		if len(b) == 0 {
+			return
+		}
+		start()
+		o.Stats.RawBytes.Add(uint64(len(b)))
+		batch = wire.AppendRawItem(batch, b)
+		rawOnly = append(rawOnly, b...)
 	}
 	var err2 error
 	for err2 == nil {
@@ -359,7 +388,7 @@ func (o *Origin) handle(tc net.Conn) {
 		}
 		frame, err := readFrameKeep(br, tr)
 		if err != nil {
-			raw = append(raw, frame...) // bytes read before the stream ended
+			addRaw(frame) // bytes read before the stream ended
 			err2 = err
 			break
 		}
@@ -367,15 +396,12 @@ func (o *Origin) handle(tc net.Conn) {
 			continue
 		}
 		if tr.Frame(frame) && len(frame) >= o.MinChunk {
-			if err := flush(); err != nil {
-				err2 = err
-				break
-			}
 			key := sha256.Sum256(frame)
-			seq++
 			pmu.Lock()
 			useRef := o.Known.Has(key) && held+len(frame) <= o.HoldMax
 			if useRef {
+				start() // before seq++: the header names this REF's seq
+				seq++
 				pending[seq] = pendingFrame{key, frame}
 				held += len(frame)
 			}
@@ -383,16 +409,26 @@ func (o *Origin) handle(tc net.Conn) {
 			if useRef {
 				o.Stats.Refs.Add(1)
 				o.Stats.RefBytes.Add(uint64(len(frame)))
-				err2 = w.Send(wire.TRef, wire.RefPayload(seq, key, len(frame)))
+				batch = wire.AppendRefItem(batch, key, len(frame))
+				batchRefs++
+				batchRefBytes += len(frame)
 			} else {
+				if err := flush(); err != nil { // DATA takes the next seq
+					err2 = err
+					break
+				}
+				seq++
 				o.Stats.Datas.Add(1)
 				o.Stats.DataBytes.Add(uint64(len(frame)))
 				err2 = w.Send(wire.TData, wire.DataHeader(seq, key), frame)
+				continue
 			}
-			continue
+		} else {
+			addRaw(frame)
 		}
-		raw = append(raw, frame...)
-		if len(raw) >= 32<<10 || br.Buffered() == 0 {
+		// send at least every 64 KiB of referenced data, so the gateway can
+		// start writing to the player while the server is still sending
+		if len(batch) >= 32<<10 || batchRefBytes >= 64<<10 || br.Buffered() == 0 {
 			err2 = flush()
 		}
 	}
