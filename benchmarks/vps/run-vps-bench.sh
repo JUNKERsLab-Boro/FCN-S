@@ -17,8 +17,9 @@
 #   - runs at low priority (nice 15, idle I/O class) with GOMEMLIMIT, and
 #     under systemd-run --user --scope with MemoryMax/CPUQuota when available
 #   - a watchdog checks every second and stops the benchmark (only its own
-#     process group) if MemAvailable < 128 MiB, the benchmark's RSS > 240 MiB,
-#     free disk < 5 GiB, or the load average stays above 2 x CPUs for 10 s
+#     process group) if MemAvailable < 128 MiB, swap use grows by more than
+#     64 MiB, the benchmark's RSS > 240 MiB, free disk < 5 GiB, or the load
+#     average stays above 2 x CPUs for 10 s. CPU steal time is logged.
 set -u
 cd "$(dirname "$0")"
 reps=${1:-3}
@@ -31,6 +32,8 @@ work="$PWD/work-$stamp"
 die() { echo "vps-bench: $*" >&2; exit 2; }
 [ -x "$bin" ] || die "missing $bin (build it with build-vps.sh for $(uname -m))"
 mem_avail_mib() { awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo; }
+swap_used_mib() { awk '/^SwapTotal:/ {t=$2} /^SwapFree:/ {f=$2} END {print int((t-f)/1024)}' /proc/meminfo; }
+cpu_ticks() { awk '/^cpu / {print $2+$3+$4+$5+$6+$7+$8+$9, $9}' /proc/stat; }
 free_gib() { df -Pk "$1" | awk 'NR==2 {printf "%.2f", $4/1048576}'; }
 to_mib() { case "$1" in *GiB) echo $((${1%GiB} * 1024)) ;; *MiB) echo "${1%MiB}" ;; *) die "bytes must end in MiB or GiB" ;; esac; }
 
@@ -77,7 +80,9 @@ run_limited() {
 
 # watchdog: stops the benchmark's process group, never anything else
 watchdog() {
-	local high=0
+	local high=0 swap0 t0 st0 t1 st1
+	swap0=$(swap_used_mib)
+	read -r t0 st0 < <(cpu_ticks)
 	while sleep 1; do
 		local m d l r pids
 		m=$(mem_avail_mib)
@@ -86,9 +91,15 @@ watchdog() {
 		pids=$(pgrep -x fcns-bench)
 		r=0
 		for p in $pids; do r=$((r + $(awk '/^VmRSS:/ {print int($2/1024)}' /proc/$p/status 2>/dev/null || echo 0))); done
-		echo "$(date +%T) mem_avail=${m}MiB free=${d}GiB load=$l bench_rss=${r}MiB" >>"$out/watchdog.log"
+		local sw steal
+		sw=$(swap_used_mib)
+		read -r t1 st1 < <(cpu_ticks)
+		steal=$(awk -v a="$((st1 - st0))" -v b="$((t1 - t0))" 'BEGIN {printf "%.1f", b ? 100*a/b : 0}')
+		t0=$t1 st0=$st1
+		echo "$(date +%T) mem_avail=${m}MiB swap_used=${sw}MiB free=${d}GiB load=$l steal=${steal}% bench_rss=${r}MiB" >>"$out/watchdog.log"
 		reason=""
 		[ "$m" -lt 128 ] && reason="MemAvailable $m MiB < 128 MiB"
+		[ $((sw - swap0)) -gt 64 ] && reason="swap use grew by $((sw - swap0)) MiB"
 		[ "$r" -gt 240 ] && reason="benchmark RSS $r MiB > 240 MiB"
 		[ "$(awk -v f="$d" 'BEGIN {print (f < 5)}')" = 1 ] && reason="free disk $d GiB < 5 GiB"
 		if [ "$(awk -v l="$l" -v n="$ncpu" 'BEGIN {print (l > 2*n)}')" = 1 ]; then high=$((high + 1)); else high=0; fi

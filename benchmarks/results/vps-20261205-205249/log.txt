@@ -1,0 +1,84 @@
+== rep 1 pack ram=16MiB
+pack   ram=16777216  miss_empty       2706627 ops/s      0.0 MB/s p50    0.2us p99     0.4us hit   0.0% rss   75.6 MiB heap  70.1 MiB
+pack   ram=16777216  put_empty          25603 ops/s    148.6 MB/s p50   19.3us p99   121.4us hit 100.0% rss  134.9 MiB heap 111.8 MiB
+pack   ram=16777216  get_warm           74301 ops/s    431.2 MB/s p50    7.5us p99    31.0us hit 100.0% rss  135.0 MiB heap  99.8 MiB
+pack   ram=16777216  get_reopened       86436 ops/s    501.6 MB/s p50    7.5us p99    31.3us hit 100.0% rss  137.3 MiB heap  93.4 MiB
+pack   ram=16777216  capacity_zipf     384061 ops/s      0.0 MB/s p50    0.3us p99    22.7us hit  94.9% rss  137.3 MiB heap  36.5 MiB
+pack   ram=16777216  get_restarted      78590 ops/s    456.1 MB/s p50    8.4us p99    51.1us hit 100.0% rss   35.2 MiB heap  20.2 MiB
+== rep 1 pack ram=0
+pack   ram=0         miss_empty       3766569 ops/s      0.0 MB/s p50    0.2us p99     0.4us hit   0.0% rss   75.6 MiB heap  70.1 MiB
+pack   ram=0         put_empty          47959 ops/s    278.3 MB/s p50    9.9us p99    53.4us hit 100.0% rss  110.8 MiB heap  70.6 MiB
+pack   ram=0         get_warm          104380 ops/s    605.8 MB/s p50    7.3us p99    31.0us hit 100.0% rss  110.8 MiB heap  70.6 MiB
+pack   ram=0         get_reopened       68228 ops/s    395.9 MB/s p50    7.5us p99    33.9us hit 100.0% rss  117.8 MiB heap  70.5 MiB
+pack   ram=0         capacity_zipf      73045 ops/s      0.0 MB/s p50    7.6us p99    38.3us hit  94.9% rss  116.3 MiB heap   1.3 MiB
+pack   ram=0         get_restarted      80759 ops/s    468.7 MB/s p50    7.0us p99    62.5us hit 100.0% rss    7.7 MiB heap   1.0 MiB
+== rep 1 files ram=16MiB
+files  ram=16777216  miss_empty       4738434 ops/s      0.0 MB/s p50    0.2us p99     0.4us hit   0.0% rss   75.6 MiB heap  70.1 MiB
+files  ram=16777216  put_empty          16211 ops/s     94.1 MB/s p50   37.2us p99   199.1us hit 100.0% rss  127.2 MiB heap  90.7 MiB
+files  ram=16777216  get_warm           34041 ops/s    197.6 MB/s p50   17.3us p99    86.5us hit 100.0% rss  132.1 MiB heap  90.8 MiB
+files  ram=16777216  get_reopened       19492 ops/s    113.1 MB/s p50   15.8us p99   713.8us hit 100.0% rss  133.8 MiB heap  90.5 MiB
+files  ram=16777216  capacity_zipf     166034 ops/s      0.0 MB/s p50    0.3us p99    67.1us hit  95.3% rss  140.1 MiB heap  26.1 MiB
+files  ram=16777216  get_restarted       1248 ops/s      7.2 MB/s p50  597.7us p99  4731.8us hit 100.0% rss   34.1 MiB heap  21.3 MiB
+== rep 1 files ram=0
+files  ram=0         miss_empty       4896488 ops/s      0.0 MB/s p50    0.1us p99     0.4us hit   0.0% rss   75.6 MiB heap  70.1 MiB
+files  ram=0         put_empty          20435 ops/s    118.6 MB/s p50   30.8us p99   136.5us hit 100.0% rss   96.0 MiB heap  72.5 MiB
+files  ram=0         get_warm           40272 ops/s    233.7 MB/s p50   16.1us p99    46.9us hit 100.0% rss  108.0 MiB heap  72.5 MiB
+files  ram=0         get_reopened       42546 ops/s    246.9 MB/s p50   13.8us p99    48.6us hit 100.0% rss  115.8 MiB heap  72.4 MiB
+files  ram=0         capacity_zipf      37823 ops/s      0.0 MB/s p50   15.2us p99   100.2us hit  95.3% rss  115.9 MiB heap   2.4 MiB
+files  ram=0         get_restarted       1473 ops/s      8.5 MB/s p50  565.1us p99  2826.5us hit 100.0% rss    9.3 MiB heap   2.3 MiB
+== rep 2 pack ram=0
+pack   ram=0         miss_empty       2641298 ops/s      0.0 MB/s p50    0.1us p99     0.3us hit   0.0% rss   75.7 MiB heap  70.1 MiB
+pack   ram=0         put_empty          52947 ops/s    300.1 MB/s p50    8.8us p99    47.6us hit 100.0% rss  114.2 MiB heap  70.5 MiB
+pack   ram=0         get_warm           85386 ops/s    484.0 MB/s p50    7.2us p99    29.9us hit 100.0% rss  117.2 MiB heap  70.5 MiB
+pack   ram=0         get_reopened       50824 ops/s    288.1 MB/s p50   10.8us p99    50.6us hit 100.0% rss  111.8 MiB heap  70.4 MiB
+pack   ram=0         capacity_zipf      89137 ops/s      0.0 MB/s p50    6.0us p99    35.2us hit  95.1% rss  116.1 MiB heap   1.3 MiB
+pack   ram=0         get_restarted      80933 ops/s    458.7 MB/s p50    7.0us p99    72.0us hit 100.0% rss    7.7 MiB heap   1.0 MiB
+== rep 2 files ram=16MiB
+files  ram=16777216  miss_empty       4162839 ops/s      0.0 MB/s p50    0.2us p99     0.4us hit   0.0% rss   75.6 MiB heap  70.0 MiB
+files  ram=16777216  put_empty          16927 ops/s     95.9 MB/s p50   35.8us p99   149.8us hit 100.0% rss  129.9 MiB heap  90.7 MiB
+files  ram=16777216  get_warm           38337 ops/s    217.3 MB/s p50   16.1us p99    51.2us hit 100.0% rss  135.5 MiB heap  90.9 MiB
+files  ram=16777216  get_reopened       30389 ops/s    172.2 MB/s p50   14.7us p99   510.5us hit 100.0% rss  137.1 MiB heap  90.8 MiB
+files  ram=16777216  capacity_zipf     114935 ops/s      0.0 MB/s p50    0.4us p99    87.2us hit  95.6% rss  139.1 MiB heap  25.9 MiB
+files  ram=16777216  get_restarted       1432 ops/s      8.1 MB/s p50  583.2us p99  2682.7us hit 100.0% rss   36.5 MiB heap  21.7 MiB
+== rep 2 files ram=0
+files  ram=0         miss_empty       5088050 ops/s      0.0 MB/s p50    0.1us p99     0.3us hit   0.0% rss   75.6 MiB heap  70.0 MiB
+files  ram=0         put_empty          17844 ops/s    101.1 MB/s p50   34.3us p99   163.7us hit 100.0% rss   96.4 MiB heap  72.4 MiB
+files  ram=0         get_warm           39459 ops/s    223.7 MB/s p50   15.2us p99    47.7us hit 100.0% rss  108.5 MiB heap  72.4 MiB
+files  ram=0         get_reopened       47529 ops/s    269.4 MB/s p50   13.1us p99    43.0us hit 100.0% rss  116.1 MiB heap  72.3 MiB
+files  ram=0         capacity_zipf      45143 ops/s      0.0 MB/s p50   12.1us p99    78.7us hit  95.6% rss  112.9 MiB heap   2.5 MiB
+files  ram=0         get_restarted       1394 ops/s      7.9 MB/s p50  586.2us p99  3331.2us hit 100.0% rss    9.3 MiB heap   2.3 MiB
+== rep 2 pack ram=16MiB
+pack   ram=16777216  miss_empty       4898963 ops/s      0.0 MB/s p50    0.2us p99     0.4us hit   0.0% rss   75.6 MiB heap  70.0 MiB
+pack   ram=16777216  put_empty          48234 ops/s    273.4 MB/s p50   10.2us p99    55.8us hit 100.0% rss  136.4 MiB heap 112.5 MiB
+pack   ram=16777216  get_warm           86093 ops/s    488.0 MB/s p50    7.3us p99    27.9us hit 100.0% rss  133.7 MiB heap  93.7 MiB
+pack   ram=16777216  get_reopened       86066 ops/s    487.8 MB/s p50    7.4us p99    29.0us hit 100.0% rss  140.3 MiB heap  90.9 MiB
+pack   ram=16777216  capacity_zipf     397138 ops/s      0.0 MB/s p50    0.3us p99    23.0us hit  95.1% rss  140.6 MiB heap  36.3 MiB
+pack   ram=16777216  get_restarted      53131 ops/s    301.1 MB/s p50   10.0us p99    57.6us hit 100.0% rss   41.0 MiB heap  20.1 MiB
+== rep 3 files ram=16MiB
+files  ram=16777216  miss_empty       4559174 ops/s      0.0 MB/s p50    0.2us p99     0.3us hit   0.0% rss   75.6 MiB heap  69.9 MiB
+files  ram=16777216  put_empty          13563 ops/s     77.6 MB/s p50   44.4us p99   348.8us hit 100.0% rss  132.3 MiB heap  90.6 MiB
+files  ram=16777216  get_warm           36861 ops/s    210.9 MB/s p50   16.4us p99    54.9us hit 100.0% rss  135.4 MiB heap  91.4 MiB
+files  ram=16777216  get_reopened       38394 ops/s    219.7 MB/s p50   14.9us p99    60.1us hit 100.0% rss  136.9 MiB heap  90.6 MiB
+files  ram=16777216  capacity_zipf     201406 ops/s      0.0 MB/s p50    0.3us p99    64.5us hit  95.8% rss  137.7 MiB heap  25.6 MiB
+files  ram=16777216  get_restarted       1487 ops/s      8.5 MB/s p50  552.2us p99  2301.3us hit 100.0% rss   34.3 MiB heap  21.6 MiB
+== rep 3 files ram=0
+files  ram=0         miss_empty       4182121 ops/s      0.0 MB/s p50    0.2us p99     0.4us hit   0.0% rss   75.6 MiB heap  69.9 MiB
+files  ram=0         put_empty          19366 ops/s    110.8 MB/s p50   30.5us p99   297.4us hit 100.0% rss   96.2 MiB heap  72.3 MiB
+files  ram=0         get_warm           42851 ops/s    245.2 MB/s p50   14.8us p99    45.3us hit 100.0% rss  111.2 MiB heap  72.3 MiB
+files  ram=0         get_reopened       41279 ops/s    236.2 MB/s p50   13.6us p99    44.8us hit 100.0% rss  114.9 MiB heap  72.2 MiB
+files  ram=0         capacity_zipf      46673 ops/s      0.0 MB/s p50   12.0us p99    75.6us hit  95.8% rss  110.0 MiB heap   2.5 MiB
+files  ram=0         get_restarted       1420 ops/s      8.1 MB/s p50  560.4us p99  3123.5us hit 100.0% rss    9.2 MiB heap   2.3 MiB
+== rep 3 pack ram=16MiB
+pack   ram=16777216  miss_empty       4663642 ops/s      0.0 MB/s p50    0.1us p99     0.4us hit   0.0% rss   75.7 MiB heap  70.0 MiB
+pack   ram=16777216  put_empty          39082 ops/s    223.6 MB/s p50   11.2us p99    70.4us hit 100.0% rss  142.1 MiB heap 112.2 MiB
+pack   ram=16777216  get_warm          104056 ops/s    595.5 MB/s p50    7.2us p99    29.4us hit 100.0% rss  136.6 MiB heap 101.2 MiB
+pack   ram=16777216  get_reopened       49384 ops/s    282.6 MB/s p50   10.2us p99    56.3us hit 100.0% rss  139.2 MiB heap  90.7 MiB
+pack   ram=16777216  capacity_zipf     414804 ops/s      0.0 MB/s p50    0.3us p99    21.5us hit  95.3% rss  138.5 MiB heap  37.4 MiB
+pack   ram=16777216  get_restarted      66465 ops/s    380.3 MB/s p50    8.3us p99    53.3us hit 100.0% rss   39.9 MiB heap  20.3 MiB
+== rep 3 pack ram=0
+pack   ram=0         miss_empty       4062337 ops/s      0.0 MB/s p50    0.2us p99     0.4us hit   0.0% rss   75.6 MiB heap  70.0 MiB
+pack   ram=0         put_empty          54156 ops/s    309.9 MB/s p50    8.5us p99    44.9us hit 100.0% rss  107.2 MiB heap  70.4 MiB
+pack   ram=0         get_warm           84403 ops/s    483.0 MB/s p50    7.7us p99    36.9us hit 100.0% rss  117.0 MiB heap  70.4 MiB
+pack   ram=0         get_reopened       85157 ops/s    487.3 MB/s p50    7.3us p99    30.9us hit 100.0% rss  119.0 MiB heap  70.3 MiB
+pack   ram=0         capacity_zipf     110861 ops/s      0.0 MB/s p50    6.2us p99    27.8us hit  95.3% rss  115.5 MiB heap   1.3 MiB
+pack   ram=0         get_restarted      83906 ops/s    480.1 MB/s p50    6.9us p99    59.5us hit 100.0% rss    7.6 MiB heap   1.0 MiB

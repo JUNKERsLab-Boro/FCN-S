@@ -1,7 +1,8 @@
 # Stage B: cache benchmark on the VPS
 
-**Status: prepared, not run.** Connecting to the VPS, copying files and
-running anything there needs the owner's approval first.
+**Status: run once with approval on 2026-12-05 (64 MiB, 3 repetitions);
+results in [../STAGE_B_RESULTS.md](../STAGE_B_RESULTS.md).** Every new run
+on the VPS needs the owner's approval first.
 
 What it measures (synthetic, no Minecraft): the same phases as Stage A on the
 VPS's ext4 disk and single vCPU, plus `get_restarted` with the cache's own
@@ -28,8 +29,9 @@ would not fit next to the other services in ~512 MB of RAM).
   `systemd-run --user --scope` with `MemoryMax=256M`, `CPUQuota=70%` when the
   user manager is available.
 - A watchdog (every second, logged to `watchdog.log`) stops the benchmark's
-  own process group if MemAvailable < 128 MiB, the benchmark's RSS > 240 MiB,
-  free disk < 5 GiB, or the load average stays above 2 x CPUs for 10 s.
+  own process group if MemAvailable < 128 MiB, swap use grows by more than
+  64 MiB, the benchmark's RSS > 240 MiB, free disk < 5 GiB, or the load
+  average stays above 2 x CPUs for 10 s. CPU steal time is logged.
 - Work data stays in `./work-<time>/` (marked) and is removed on exit; the
   cache phases never write outside it.
 - Expected peak disk: about 2.5 x data (main cache, capacity test, kept cache).

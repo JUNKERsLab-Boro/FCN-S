@@ -65,9 +65,16 @@ separate processes (B6S2 Stage A): [benchmarks/STAGE_A_RESULTS.md](benchmarks/ST
 A restarted process holding 61k objects uses 23 MiB RSS (pack, RAM cache
 off) or 59 MiB (16 MiB RAM cache).
 
-Not measured: the VPS (ext4, 1 vCPU; scripts ready in
-[benchmarks/vps](benchmarks/vps), not run), reads without the page cache,
-any Minecraft traffic ([Stage C plan](benchmarks/STAGE_C_PLAN.md)).
+On the ConoHa VPS (1 vCPU, 462 MiB RAM, ext4; 64 MiB synthetic, 3 runs,
+B6S2 Stage B): pack Put 52,947 objects/s, a restarted process uses 8 MiB RSS
+(40 MiB with the 16 MiB RAM cache), cold start 278 ms; cold reads from the
+file store show the disk's latency (p50 0.57 ms, p99 3.1 ms), the pack
+store's were served after readahead filled the page cache (64 MiB fits in
+RAM; caches larger than RAM are not measured yet):
+[benchmarks/STAGE_B_RESULTS.md](benchmarks/STAGE_B_RESULTS.md).
+
+Not measured: caches larger than the VPS's RAM, any Minecraft traffic
+([Stage C plan](benchmarks/STAGE_C_PLAN.md)).
 Raw results: [benchmarks/results](benchmarks/results).
 
 ## Build, test, run
