@@ -39,3 +39,33 @@ func TestUnknownKeyRejected(t *testing.T) {
 		t.Fatal("typo in a key accepted")
 	}
 }
+
+func TestExampleGatewayOriginLoad(t *testing.T) {
+	g, err := Load(filepath.Join("..", "..", "fcns-gateway.example.yaml"))
+	if err != nil || g.Gateway == nil || g.Gateway.OriginAddr == "" || g.Cache.RAMCacheBytes != 8<<20 {
+		t.Fatalf("gateway example: %v %+v", err, g)
+	}
+	o, err := Load(filepath.Join("..", "..", "fcns-origin.example.yaml"))
+	if err != nil || o.Origin == nil || o.Origin.HoldMax != 4<<20 || o.Origin.IdleTimeout != 90*time.Second {
+		t.Fatalf("origin example: %v %+v", err, o)
+	}
+}
+
+func TestAuthKeyChecks(t *testing.T) {
+	d := t.TempDir()
+	short := filepath.Join(d, "short")
+	os.WriteFile(short, []byte("tooshort\n"), 0o600)
+	if _, err := AuthKey(short); err == nil {
+		t.Fatal("short key accepted")
+	}
+	open := filepath.Join(d, "open")
+	os.WriteFile(open, []byte("0123456789abcdef0123\n"), 0o644)
+	if _, err := AuthKey(open); err == nil {
+		t.Fatal("world-readable key accepted")
+	}
+	good := filepath.Join(d, "good")
+	os.WriteFile(good, []byte("0123456789abcdef0123\n"), 0o600)
+	if k, err := AuthKey(good); err != nil || string(k) != "0123456789abcdef0123" {
+		t.Fatalf("good key: %q %v", k, err)
+	}
+}

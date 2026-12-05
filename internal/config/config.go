@@ -69,9 +69,61 @@ type Cache struct {
 	SnapshotInterval time.Duration `yaml:"snapshot_interval"`
 }
 
-// File is the whole configuration file.
+// Gateway configures fcns-gateway (VPS).
+type Gateway struct {
+	Listen           string        `yaml:"listen"`      // where the proxy (Velocity) connects, e.g. 127.0.0.1:25587
+	OriginAddr       string        `yaml:"origin_addr"` // fcns-origin over WireGuard
+	AuthKeyFile      string        `yaml:"auth_key_file"`
+	MaxConns         int           `yaml:"max_conns"`
+	QueueMax         Size          `yaml:"queue_max"`
+	IdleTimeout      time.Duration `yaml:"idle_timeout"`
+	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
+}
+
+// Origin configures fcns-origin (home).
+type Origin struct {
+	Listen           string        `yaml:"listen"`      // the WireGuard address only
+	TargetAddr       string        `yaml:"target_addr"` // Paper, e.g. 127.0.0.1:25565
+	AuthKeyFile      string        `yaml:"auth_key_file"`
+	KnownFile        string        `yaml:"known_file"` // what the gateway confirmed it cached
+	KnownMax         int           `yaml:"known_max"`
+	MaxConns         int           `yaml:"max_conns"`
+	HoldMax          Size          `yaml:"hold_max"`
+	MinChunk         int           `yaml:"min_chunk"`
+	IdleTimeout      time.Duration `yaml:"idle_timeout"`
+	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
+}
+
+// File is the whole configuration file. A gateway uses cache + gateway, an
+// origin uses origin; fcns-cache uses cache.
 type File struct {
-	Cache Cache `yaml:"cache"`
+	Cache   Cache    `yaml:"cache"`
+	Gateway *Gateway `yaml:"gateway"`
+	Origin  *Origin  `yaml:"origin"`
+}
+
+// AuthKey reads a pre-shared key file: at least 16 bytes (surrounding
+// whitespace ignored), not readable by group or others.
+func AuthKey(path string) ([]byte, error) {
+	if path == "" {
+		return nil, fmt.Errorf("auth_key_file is required")
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s: permissions %v allow group/other access; use 0600", path, fi.Mode().Perm())
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	k := []byte(strings.TrimSpace(string(b)))
+	if len(k) < 16 {
+		return nil, fmt.Errorf("%s: key shorter than 16 bytes", path)
+	}
+	return k, nil
 }
 
 // Load reads and checks a configuration file.
@@ -86,8 +138,14 @@ func Load(path string) (*File, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if f.Cache.Dir == "" {
+	if f.Cache.Dir == "" && (f.Gateway != nil || f.Origin == nil) {
 		return nil, fmt.Errorf("%s: cache.dir is required", path)
+	}
+	if g := f.Gateway; g != nil && (g.Listen == "" || g.OriginAddr == "") {
+		return nil, fmt.Errorf("%s: gateway.listen and gateway.origin_addr are required", path)
+	}
+	if o := f.Origin; o != nil && (o.Listen == "" || o.TargetAddr == "") {
+		return nil, fmt.Errorf("%s: origin.listen and origin.target_addr are required", path)
 	}
 	if f.Cache.Store != "" && f.Cache.Store != "pack" && f.Cache.Store != "files" {
 		return nil, fmt.Errorf("%s: cache.store must be pack or files", path)
