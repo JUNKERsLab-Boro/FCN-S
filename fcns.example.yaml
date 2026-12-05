@@ -1,0 +1,23 @@
+# FCN-S example configuration (Phase 1: persistent cache only).
+# Sizes accept KiB/MiB/GiB (binary) or KB/MB/GB (decimal) or plain bytes.
+cache:
+  # Cache directory on the VPS. FCN-S only ever deletes files it created
+  # inside it (segment files NNNNNNNN.pack, or objects/ and tmp/obj-*.tmp).
+  dir: "/var/lib/fcns/cache"
+  store: pack            # pack (default) or files (one file per object)
+
+  max_bytes: 2GiB        # disk used by cached objects
+  min_free_bytes: 5GiB   # never let the filesystem's free space drop below this
+  segment_bytes: 64MiB   # pack: segment file size (at most max_bytes/4)
+  max_object: 8MiB       # largest object (Minecraft's packet limit)
+
+  ram_cache_bytes: 16MiB # hot objects kept in RAM (-1 = none)
+  # In-memory index: 32 bytes per slot, grown with the number of objects up
+  # to index_max_entries/0.85 slots (37.6 bytes per object at the limit).
+  # 0 = max_bytes/4096 (2 GiB -> 524288 objects, at most about 19 MiB of RAM).
+  index_max_entries: 0
+
+  hot_copy_fraction: 0.25 # pack: share of an evicted segment kept for recently used objects
+  sync: seal              # seal (fsync per segment), always (per object), never
+  verify_hash: true       # check SHA-256 on every read
+  verify_on_open: true    # check every record's CRC-32C when starting
