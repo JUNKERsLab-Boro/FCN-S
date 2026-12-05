@@ -1,0 +1,6 @@
+time=2026-12-06T01:02:01.002+09:00 level=INFO msg="fcns-gateway listening" listen=127.0.0.1:25787 origin=127.0.0.1:17820 cache_objects=0 cache_mib=0 open_mode=scan open=329.417µs
+time=2026-12-06T01:02:04.534+09:00 level=INFO msg="shutting down"
+time=2026-12-06T01:02:04.648+09:00 level=INFO msg="fcns-gateway listening" listen=127.0.0.1:25787 origin=127.0.0.1:17820 cache_objects=4000 cache_mib=28 open_mode=snapshot open=398.708µs
+time=2026-12-06T01:02:06.404+09:00 level=INFO msg="shutting down"
+time=2026-12-06T01:02:07.136+09:00 level=INFO msg="fcns-gateway listening" listen=127.0.0.1:25787 origin=127.0.0.1:17820 cache_objects=4000 cache_mib=28 open_mode=snapshot open=764.916µs
+time=2026-12-06T01:02:08.904+09:00 level=INFO msg="shutting down"

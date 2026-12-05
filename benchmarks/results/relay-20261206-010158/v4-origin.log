@@ -1,0 +1,91 @@
+time=2026-12-06T01:02:09.363+09:00 level=INFO msg="fcn-origin listening" listen=127.0.0.1:17810 target=127.0.0.1:25710 v2=true v3=true auth=false cache_resume=false
+time=2026-12-06T01:02:11.185+09:00 level=INFO msg="fcn4 tunnel up" peer=127.0.0.1:57497 cache_up=67108864 cache_down=67108864 max_streams=256 cache_resumed=false
+time=2026-12-06T01:02:11.198+09:00 level=INFO msg=session side=origin mode=v4 stream=2 payload_sent=1065973 payload_recv=27 wire_total=5527405 ref_bytes_total=0 duration=12.984125ms
+time=2026-12-06T01:02:11.200+09:00 level=INFO msg=session side=origin mode=v4 stream=3 payload_sent=1496827 payload_recv=27 wire_total=5992709 ref_bytes_total=0 duration=14.777291ms
+time=2026-12-06T01:02:11.201+09:00 level=INFO msg=session side=origin mode=v4 stream=4 payload_sent=1507972 payload_recv=27 wire_total=6253814 ref_bytes_total=0 duration=15.517875ms
+time=2026-12-06T01:02:11.202+09:00 level=INFO msg=session side=origin mode=v4 stream=1 payload_sent=1463430 payload_recv=27 wire_total=6917107 ref_bytes_total=0 duration=16.968917ms
+time=2026-12-06T01:02:11.210+09:00 level=INFO msg=session side=origin mode=v4 stream=5 payload_sent=1463299 payload_recv=27 wire_total=10316791 ref_bytes_total=0 duration=11.6535ms
+time=2026-12-06T01:02:11.214+09:00 level=INFO msg=session side=origin mode=v4 stream=6 payload_sent=1452219 payload_recv=27 wire_total=11809245 ref_bytes_total=0 duration=13.527667ms
+time=2026-12-06T01:02:11.214+09:00 level=INFO msg=session side=origin mode=v4 stream=7 payload_sent=1455912 payload_recv=27 wire_total=11915906 ref_bytes_total=0 duration=12.622667ms
+time=2026-12-06T01:02:11.216+09:00 level=INFO msg=session side=origin mode=v4 stream=8 payload_sent=1474494 payload_recv=27 wire_total=13079464 ref_bytes_total=0 duration=14.148792ms
+time=2026-12-06T01:02:11.223+09:00 level=INFO msg=session side=origin mode=v4 stream=9 payload_sent=1470827 payload_recv=27 wire_total=16727745 ref_bytes_total=0 duration=13.038792ms
+time=2026-12-06T01:02:11.225+09:00 level=INFO msg=session side=origin mode=v4 stream=10 payload_sent=1459581 payload_recv=27 wire_total=17332557 ref_bytes_total=0 duration=11.706709ms
+time=2026-12-06T01:02:11.225+09:00 level=INFO msg=session side=origin mode=v4 stream=11 payload_sent=1467154 payload_recv=28 wire_total=17365292 ref_bytes_total=0 duration=11.354625ms
+time=2026-12-06T01:02:11.229+09:00 level=INFO msg=session side=origin mode=v4 stream=12 payload_sent=1526602 payload_recv=28 wire_total=18252950 ref_bytes_total=0 duration=12.728958ms
+time=2026-12-06T01:02:11.240+09:00 level=INFO msg=session side=origin mode=v4 stream=13 payload_sent=1474490 payload_recv=28 wire_total=22887092 ref_bytes_total=0 duration=16.31175ms
+time=2026-12-06T01:02:11.242+09:00 level=INFO msg=session side=origin mode=v4 stream=14 payload_sent=1448517 payload_recv=28 wire_total=23534276 ref_bytes_total=0 duration=16.90075ms
+time=2026-12-06T01:02:11.243+09:00 level=INFO msg=session side=origin mode=v4 stream=16 payload_sent=1489392 payload_recv=28 wire_total=23794400 ref_bytes_total=0 duration=14.126709ms
+time=2026-12-06T01:02:11.244+09:00 level=INFO msg=session side=origin mode=v4 stream=15 payload_sent=1519094 payload_recv=28 wire_total=24313596 ref_bytes_total=0 duration=19.059167ms
+time=2026-12-06T01:02:11.252+09:00 level=INFO msg=session side=origin mode=v4 stream=17 payload_sent=1474532 payload_recv=28 wire_total=27648098 ref_bytes_total=0 duration=12.096542ms
+time=2026-12-06T01:02:11.254+09:00 level=INFO msg=session side=origin mode=v4 stream=18 payload_sent=1548841 payload_recv=28 wire_total=29170359 ref_bytes_total=0 duration=12.793708ms
+time=2026-12-06T01:02:11.255+09:00 level=INFO msg=session side=origin mode=v4 stream=20 payload_sent=1467141 payload_recv=28 wire_total=29191415 ref_bytes_total=0 duration=11.476167ms
+time=2026-12-06T01:02:11.256+09:00 level=INFO msg=session side=origin mode=v4 stream=19 payload_sent=1500547 payload_recv=28 wire_total=29191415 ref_bytes_total=0 duration=13.241167ms
+time=2026-12-06T01:02:12.390+09:00 level=INFO msg=session side=origin mode=v4 stream=24 payload_sent=1065973 payload_recv=27 wire_total=29200997 ref_bytes_total=5519454 duration=8.111667ms
+time=2026-12-06T01:02:12.391+09:00 level=INFO msg=session side=origin mode=v4 stream=22 payload_sent=1463430 payload_recv=27 wire_total=29201385 ref_bytes_total=5779610 duration=9.207292ms
+time=2026-12-06T01:02:12.392+09:00 level=INFO msg=session side=origin mode=v4 stream=21 payload_sent=1496827 payload_recv=27 wire_total=29201385 ref_bytes_total=5813594 duration=10.019875ms
+time=2026-12-06T01:02:12.392+09:00 level=INFO msg=session side=origin mode=v4 stream=23 payload_sent=1507972 payload_recv=27 wire_total=29201630 ref_bytes_total=5953214 duration=10.81975ms
+time=2026-12-06T01:02:12.399+09:00 level=INFO msg=session side=origin mode=v4 stream=25 payload_sent=1463299 payload_recv=27 wire_total=29218101 ref_bytes_total=11341604 duration=9.7685ms
+time=2026-12-06T01:02:12.401+09:00 level=INFO msg=session side=origin mode=v4 stream=26 payload_sent=1452219 payload_recv=27 wire_total=29218719 ref_bytes_total=11761564 duration=9.712791ms
+time=2026-12-06T01:02:12.402+09:00 level=INFO msg=session side=origin mode=v4 stream=27 payload_sent=1455912 payload_recv=27 wire_total=29219207 ref_bytes_total=12122126 duration=10.016583ms
+time=2026-12-06T01:02:12.403+09:00 level=INFO msg=session side=origin mode=v4 stream=28 payload_sent=1474494 payload_recv=27 wire_total=29220179 ref_bytes_total=12686540 duration=10.173875ms
+time=2026-12-06T01:02:12.407+09:00 level=INFO msg=session side=origin mode=v4 stream=29 payload_sent=1470827 payload_recv=27 wire_total=29232481 ref_bytes_total=15442966 duration=7.030375ms
+time=2026-12-06T01:02:12.410+09:00 level=INFO msg=session side=origin mode=v4 stream=30 payload_sent=1459581 payload_recv=27 wire_total=29236410 ref_bytes_total=17847265 duration=8.763875ms
+time=2026-12-06T01:02:12.411+09:00 level=INFO msg=session side=origin mode=v4 stream=31 payload_sent=1467154 payload_recv=28 wire_total=29237237 ref_bytes_total=18366047 duration=9.51325ms
+time=2026-12-06T01:02:12.413+09:00 level=INFO msg=session side=origin mode=v4 stream=32 payload_sent=1526602 payload_recv=28 wire_total=29238834 ref_bytes_total=19401447 duration=9.4375ms
+time=2026-12-06T01:02:12.414+09:00 level=INFO msg=session side=origin mode=v4 stream=33 payload_sent=1474490 payload_recv=28 wire_total=29241206 ref_bytes_total=20798031 duration=7.4815ms
+time=2026-12-06T01:02:12.418+09:00 level=INFO msg=session side=origin mode=v4 stream=34 payload_sent=1448517 payload_recv=28 wire_total=29245750 ref_bytes_total=23644665 duration=7.509291ms
+time=2026-12-06T01:02:12.418+09:00 level=INFO msg=session side=origin mode=v4 stream=35 payload_sent=1519094 payload_recv=28 wire_total=29246601 ref_bytes_total=24161308 duration=7.328666ms
+time=2026-12-06T01:02:12.421+09:00 level=INFO msg=session side=origin mode=v4 stream=36 payload_sent=1489392 payload_recv=28 wire_total=29248461 ref_bytes_total=25366597 duration=7.803833ms
+time=2026-12-06T01:02:12.423+09:00 level=INFO msg=session side=origin mode=v4 stream=37 payload_sent=1474532 payload_recv=28 wire_total=29250669 ref_bytes_total=26696223 duration=8.281417ms
+time=2026-12-06T01:02:12.426+09:00 level=INFO msg=session side=origin mode=v4 stream=38 payload_sent=1548841 payload_recv=28 wire_total=29254389 ref_bytes_total=29135052 duration=9.082833ms
+time=2026-12-06T01:02:12.427+09:00 level=INFO msg=session side=origin mode=v4 stream=39 payload_sent=1500547 payload_recv=28 wire_total=29254389 ref_bytes_total=29135052 duration=8.673125ms
+time=2026-12-06T01:02:12.428+09:00 level=INFO msg=session side=origin mode=v4 stream=40 payload_sent=1467141 payload_recv=28 wire_total=29254389 ref_bytes_total=29135052 duration=7.268583ms
+time=2026-12-06T01:02:12.763+09:00 level=WARN msg="fcn4 tunnel stopped" err="fcn4: peer closed the tunnel"
+time=2026-12-06T01:02:12.764+09:00 level=INFO msg="fcn4 tunnel down" err="fcn4: peer closed the tunnel" stats="streams=40 app_in=58453688 app_out=1100 wire_out=29254389 wire_in=7108 lit_raw=29159550 lit_grouped=159086 groups=219157->64335 refs=3998(29135052B) frames=20405 writes=1764"
+time=2026-12-06T01:02:14.072+09:00 level=INFO msg="fcn4 tunnel up" peer=127.0.0.1:57584 cache_up=67108864 cache_down=67108864 max_streams=256 cache_resumed=false
+time=2026-12-06T01:02:14.085+09:00 level=INFO msg=session side=origin mode=v4 stream=3 payload_sent=1065973 payload_recv=27 wire_total=5527748 ref_bytes_total=0 duration=12.154708ms
+time=2026-12-06T01:02:14.086+09:00 level=INFO msg=session side=origin mode=v4 stream=4 payload_sent=1463430 payload_recv=27 wire_total=5788330 ref_bytes_total=0 duration=13.705417ms
+time=2026-12-06T01:02:14.087+09:00 level=INFO msg=session side=origin mode=v4 stream=2 payload_sent=1496827 payload_recv=27 wire_total=6011130 ref_bytes_total=0 duration=14.062458ms
+time=2026-12-06T01:02:14.088+09:00 level=INFO msg=session side=origin mode=v4 stream=1 payload_sent=1507972 payload_recv=27 wire_total=6109263 ref_bytes_total=0 duration=14.772834ms
+time=2026-12-06T01:02:14.096+09:00 level=INFO msg=session side=origin mode=v4 stream=5 payload_sent=1463299 payload_recv=27 wire_total=10976916 ref_bytes_total=0 duration=10.939667ms
+time=2026-12-06T01:02:14.098+09:00 level=INFO msg=session side=origin mode=v4 stream=6 payload_sent=1452219 payload_recv=27 wire_total=11623586 ref_bytes_total=0 duration=11.617042ms
+time=2026-12-06T01:02:14.099+09:00 level=INFO msg=session side=origin mode=v4 stream=7 payload_sent=1455912 payload_recv=27 wire_total=11756560 ref_bytes_total=0 duration=11.456375ms
+time=2026-12-06T01:02:14.099+09:00 level=INFO msg=session side=origin mode=v4 stream=8 payload_sent=1474494 payload_recv=27 wire_total=12009952 ref_bytes_total=0 duration=11.43825ms
+time=2026-12-06T01:02:14.108+09:00 level=INFO msg=session side=origin mode=v4 stream=9 payload_sent=1470827 payload_recv=27 wire_total=16946266 ref_bytes_total=0 duration=11.490167ms
+time=2026-12-06T01:02:14.109+09:00 level=INFO msg=session side=origin mode=v4 stream=11 payload_sent=1467154 payload_recv=28 wire_total=17770140 ref_bytes_total=0 duration=10.6615ms
+time=2026-12-06T01:02:14.111+09:00 level=INFO msg=session side=origin mode=v4 stream=12 payload_sent=1526602 payload_recv=28 wire_total=18395894 ref_bytes_total=0 duration=11.109041ms
+time=2026-12-06T01:02:14.113+09:00 level=INFO msg=session side=origin mode=v4 stream=10 payload_sent=1459581 payload_recv=27 wire_total=19108662 ref_bytes_total=0 duration=13.92ms
+time=2026-12-06T01:02:14.116+09:00 level=INFO msg=session side=origin mode=v4 stream=13 payload_sent=1474490 payload_recv=28 wire_total=21586998 ref_bytes_total=0 duration=9.267ms
+time=2026-12-06T01:02:14.120+09:00 level=INFO msg=session side=origin mode=v4 stream=14 payload_sent=1448517 payload_recv=28 wire_total=23586235 ref_bytes_total=0 duration=9.878958ms
+time=2026-12-06T01:02:14.122+09:00 level=INFO msg=session side=origin mode=v4 stream=15 payload_sent=1519094 payload_recv=28 wire_total=24646545 ref_bytes_total=0 duration=11.084084ms
+time=2026-12-06T01:02:14.123+09:00 level=INFO msg=session side=origin mode=v4 stream=16 payload_sent=1489392 payload_recv=28 wire_total=25175975 ref_bytes_total=0 duration=10.650375ms
+time=2026-12-06T01:02:14.131+09:00 level=INFO msg=session side=origin mode=v4 stream=17 payload_sent=1474532 payload_recv=28 wire_total=27640738 ref_bytes_total=0 duration=13.99925ms
+time=2026-12-06T01:02:14.134+09:00 level=INFO msg=session side=origin mode=v4 stream=18 payload_sent=1548841 payload_recv=28 wire_total=29191382 ref_bytes_total=0 duration=14.298958ms
+time=2026-12-06T01:02:14.135+09:00 level=INFO msg=session side=origin mode=v4 stream=19 payload_sent=1500547 payload_recv=28 wire_total=29191382 ref_bytes_total=0 duration=13.508166ms
+time=2026-12-06T01:02:14.136+09:00 level=INFO msg=session side=origin mode=v4 stream=20 payload_sent=1467141 payload_recv=28 wire_total=29191382 ref_bytes_total=0 duration=12.38175ms
+time=2026-12-06T01:02:14.463+09:00 level=WARN msg="fcn4 tunnel stopped" err="fcn4: peer closed the tunnel"
+time=2026-12-06T01:02:14.463+09:00 level=INFO msg="fcn4 tunnel down" err="fcn4: peer closed the tunnel" stats="streams=20 app_in=29226844 app_out=550 wire_out=29191382 wire_in=3738 lit_raw=29144903 lit_grouped=81941 groups=94049->19014 refs=0(0B) frames=11585 writes=937"
+time=2026-12-06T01:02:14.471+09:00 level=INFO msg="fcn-origin listening" listen=127.0.0.1:17810 target=127.0.0.1:25710 v2=true v3=true auth=false cache_resume=false
+time=2026-12-06T01:02:16.271+09:00 level=INFO msg="fcn4 tunnel up" peer=127.0.0.1:57626 cache_up=67108864 cache_down=67108864 max_streams=256 cache_resumed=false
+time=2026-12-06T01:02:16.283+09:00 level=INFO msg=session side=origin mode=v4 stream=4 payload_sent=1065973 payload_recv=27 wire_total=5524963 ref_bytes_total=0 duration=11.271166ms
+time=2026-12-06T01:02:16.284+09:00 level=INFO msg=session side=origin mode=v4 stream=1 payload_sent=1507972 payload_recv=27 wire_total=5917123 ref_bytes_total=0 duration=13.051916ms
+time=2026-12-06T01:02:16.284+09:00 level=INFO msg=session side=origin mode=v4 stream=3 payload_sent=1463430 payload_recv=27 wire_total=6016344 ref_bytes_total=0 duration=13.048291ms
+time=2026-12-06T01:02:16.285+09:00 level=INFO msg=session side=origin mode=v4 stream=2 payload_sent=1496827 payload_recv=27 wire_total=6356065 ref_bytes_total=0 duration=14.349375ms
+time=2026-12-06T01:02:16.294+09:00 level=INFO msg=session side=origin mode=v4 stream=5 payload_sent=1463299 payload_recv=27 wire_total=10662327 ref_bytes_total=0 duration=10.849083ms
+time=2026-12-06T01:02:16.297+09:00 level=INFO msg=session side=origin mode=v4 stream=6 payload_sent=1452219 payload_recv=27 wire_total=11877835 ref_bytes_total=0 duration=12.248625ms
+time=2026-12-06T01:02:16.297+09:00 level=INFO msg=session side=origin mode=v4 stream=7 payload_sent=1455912 payload_recv=27 wire_total=12309039 ref_bytes_total=0 duration=12.673083ms
+time=2026-12-06T01:02:16.299+09:00 level=INFO msg=session side=origin mode=v4 stream=8 payload_sent=1474494 payload_recv=27 wire_total=12975612 ref_bytes_total=0 duration=12.729875ms
+time=2026-12-06T01:02:16.303+09:00 level=INFO msg=session side=origin mode=v4 stream=9 payload_sent=1470827 payload_recv=27 wire_total=15629675 ref_bytes_total=0 duration=9.377292ms
+time=2026-12-06T01:02:16.307+09:00 level=INFO msg=session side=origin mode=v4 stream=10 payload_sent=1459581 payload_recv=27 wire_total=17748976 ref_bytes_total=0 duration=10.828583ms
+time=2026-12-06T01:02:16.309+09:00 level=INFO msg=session side=origin mode=v4 stream=11 payload_sent=1467154 payload_recv=28 wire_total=18559301 ref_bytes_total=0 duration=11.813417ms
+time=2026-12-06T01:02:16.310+09:00 level=INFO msg=session side=origin mode=v4 stream=12 payload_sent=1526602 payload_recv=28 wire_total=19023245 ref_bytes_total=0 duration=12.114291ms
+time=2026-12-06T01:02:16.315+09:00 level=INFO msg=session side=origin mode=v4 stream=13 payload_sent=1474490 payload_recv=28 wire_total=21199409 ref_bytes_total=0 duration=11.488875ms
+time=2026-12-06T01:02:16.317+09:00 level=INFO msg=session side=origin mode=v4 stream=14 payload_sent=1448517 payload_recv=28 wire_total=23047218 ref_bytes_total=0 duration=9.912959ms
+time=2026-12-06T01:02:16.321+09:00 level=INFO msg=session side=origin mode=v4 stream=15 payload_sent=1519094 payload_recv=28 wire_total=24915330 ref_bytes_total=0 duration=11.764ms
+time=2026-12-06T01:02:16.322+09:00 level=INFO msg=session side=origin mode=v4 stream=16 payload_sent=1489392 payload_recv=28 wire_total=25310731 ref_bytes_total=0 duration=11.503ms
+time=2026-12-06T01:02:16.326+09:00 level=INFO msg=session side=origin mode=v4 stream=17 payload_sent=1474532 payload_recv=28 wire_total=27412896 ref_bytes_total=0 duration=10.8575ms
+time=2026-12-06T01:02:16.328+09:00 level=INFO msg=session side=origin mode=v4 stream=18 payload_sent=1548841 payload_recv=28 wire_total=28504820 ref_bytes_total=0 duration=11.013833ms
+time=2026-12-06T01:02:16.331+09:00 level=INFO msg=session side=origin mode=v4 stream=19 payload_sent=1500547 payload_recv=28 wire_total=29190283 ref_bytes_total=0 duration=9.963917ms
+time=2026-12-06T01:02:16.331+09:00 level=INFO msg=session side=origin mode=v4 stream=20 payload_sent=1467141 payload_recv=28 wire_total=29190283 ref_bytes_total=0 duration=9.531334ms
+time=2026-12-06T01:02:16.664+09:00 level=WARN msg="fcn4 tunnel stopped" err="fcn4: peer closed the tunnel"
+time=2026-12-06T01:02:16.664+09:00 level=INFO msg="fcn4 tunnel down" err="fcn4: peer closed the tunnel" stats="streams=20 app_in=29226844 app_out=550 wire_out=29190283 wire_in=4051 lit_raw=29146356 lit_grouped=80488 groups=92592->16746 refs=0(0B) frames=11481 writes=921"

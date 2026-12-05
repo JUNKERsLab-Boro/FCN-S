@@ -1,0 +1,4 @@
+time=2026-12-06T01:02:00.494+09:00 level=INFO msg="fcns-origin listening" listen=127.0.0.1:17810 target=127.0.0.1:25710 known=0
+time=2026-12-06T01:02:06.513+09:00 level=INFO msg="shutting down"
+time=2026-12-06T01:02:06.628+09:00 level=INFO msg="fcns-origin listening" listen=127.0.0.1:17810 target=127.0.0.1:25710 known=4000
+time=2026-12-06T01:02:09.014+09:00 level=INFO msg="shutting down"
