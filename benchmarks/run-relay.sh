@@ -128,6 +128,14 @@ stop_side() { # $1 pid
 proc_stat() { # pid -> "rss_kib cpu_time"
 	ps -o rss=,time= -p "$1" 2>/dev/null | awk '{print $1, $2}'
 }
+dump() { # $1 pid $2 log -> the process's counters (JSON) via SIGUSR1; {} for FCN v4
+	[ "$mode" = fcns ] || { echo '{}'; return; }
+	kill -USR1 "$1" 2>/dev/null; sleep 0.3
+	python3 -c 'import sys,shlex
+l=[x for x in open(sys.argv[1]) if "stats dump" in x]
+t=[w[7:] for w in shlex.split(l[-1]) if w.startswith("tunnel=")] if l else []
+print(t[0] if t else "{}")' "$2"
+}
 peak_rss() { # pid seconds -> background sampler writing max RSS KiB to file
 	local f="$work/peak.$1"
 	echo 0 >"$f"
@@ -162,10 +170,14 @@ for mode in $(echo "$modes" | tr ',' ' '); do
 			peak_rss "$gw_pid"
 			peak_rss "$or_pid"
 		fi
+		gwd0='{}' ord0='{}'
+		[ "$mode" != raw ] && { gwd0=$(dump "$gw_pid" "$work/gw.log"); ord0=$(dump "$or_pid" "$work/or.log"); }
 		read -r d0 u0 < <(shaper_down)
 		gw0=$([ -n "$gw_pid" ] && proc_stat "$gw_pid" || echo "0 0")
 		res=$(bin/fcns-loadgen -role client -connect 127.0.0.1:$PGW -sessions "$areas" -parallel 4 -areas "$areas" -chunks "$chunks" 2>>"$out/log.txt") || { echo "run-relay: $mode $phase failed: $res" >&2; exit 4; }
 		read -r d1 u1 < <(shaper_down)
+		gwd1='{}' ord1='{}'
+		[ "$mode" != raw ] && { gwd1=$(dump "$gw_pid" "$work/gw.log"); ord1=$(dump "$or_pid" "$work/or.log"); }
 		gw_stat="0 0" or_stat="0 0" gw_peak=0 or_peak=0
 		if [ "$mode" != raw ]; then
 			gw_stat=$(proc_stat "$gw_pid")
@@ -174,7 +186,7 @@ for mode in $(echo "$modes" | tr ',' ' '); do
 			or_peak=$(cat "$work/peak.$or_pid")
 		fi
 		cache_mib=$(du -sk "$work/cache" 2>/dev/null | awk '{printf "%.1f", $1/1024}')
-		echo "{\"mode\":\"$mode\",\"phase\":\"$phase\",\"link_down\":$((d1 - d0)),\"link_up\":$((u1 - u0)),\"client\":$res,\"gw_rss_kib\":${gw_stat%% *},\"gw_cpu\":\"${gw_stat##* }\",\"gw_peak_rss_kib\":$gw_peak,\"or_rss_kib\":${or_stat%% *},\"or_cpu\":\"${or_stat##* }\",\"or_peak_rss_kib\":$or_peak,\"cache_mib\":\"${cache_mib:-0}\"}" >>"$out/raw.jsonl"
+		echo "{\"mode\":\"$mode\",\"phase\":\"$phase\",\"link_down\":$((d1 - d0)),\"link_up\":$((u1 - u0)),\"client\":$res,\"gw_rss_kib\":${gw_stat%% *},\"gw_cpu\":\"${gw_stat##* }\",\"gw_peak_rss_kib\":$gw_peak,\"or_rss_kib\":${or_stat%% *},\"or_cpu\":\"${or_stat##* }\",\"or_peak_rss_kib\":$or_peak,\"cache_mib\":\"${cache_mib:-0}\",\"gw_before\":$gwd0,\"gw_after\":$gwd1,\"or_before\":$ord0,\"or_after\":$ord1}" >>"$out/raw.jsonl"
 		echo "$mode $phase: link down $((d1 - d0)) B, up $((u1 - u0)) B; gw rss ${gw_stat%% *} KiB" >&2
 	done
 	[ -n "$gw_pid" ] && stop_side "$gw_pid"
