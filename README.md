@@ -48,7 +48,7 @@ Design (Japanese): [DESIGN.md](DESIGN.md).
   with its own names, are ever deleted.
 - A file-per-object store (`store: files`) exists for comparison.
 
-Synthetic benchmark (`fcns-bench`, MacBook Pro, Apple Silicon, APFS, page
+Synthetic benchmark (`fcns-bench`, Apple M1, APFS, page
 cache warm; 256 MiB of objects shaped like real chunk packets, mean 4.4 KB):
 
 | | pack | file per object |
@@ -60,7 +60,14 @@ cache warm; 256 MiB of objects shaped like real chunk packets, mean 4.4 KB):
 | disk allocated / files | 259 MiB / 6 | 378 MiB / 60,878 |
 | hit rate, half fits, Zipf reads | 96.2% | 96.6% |
 
-Not measured: the VPS (ext4, 1 vCPU), reads without the page cache.
+Repeated 3 times per combination with and without the RAM cache, in
+separate processes (B6S2 Stage A): [benchmarks/STAGE_A_RESULTS.md](benchmarks/STAGE_A_RESULTS.md).
+A restarted process holding 61k objects uses 23 MiB RSS (pack, RAM cache
+off) or 59 MiB (16 MiB RAM cache).
+
+Not measured: the VPS (ext4, 1 vCPU; scripts ready in
+[benchmarks/vps](benchmarks/vps), not run), reads without the page cache,
+any Minecraft traffic ([Stage C plan](benchmarks/STAGE_C_PLAN.md)).
 Raw results: [benchmarks/results](benchmarks/results).
 
 ## Build, test, run
