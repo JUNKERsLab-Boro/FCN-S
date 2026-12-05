@@ -1,0 +1,93 @@
+# FCN-S — FCN Storage
+
+FCN-S keeps the shareable Minecraft data a home Paper server has already
+sent (chunk packets, to begin with) in a persistent, bounded cache on a VPS,
+so that later the home uplink only has to send short references. It is a
+separate project from [FCN](https://github.com/JUNKERsLab-Boro/FCN), which
+reduces tunnel traffic with compression and an in-RAM mirrored cache.
+
+```
+player ──(Minecraft auth + encryption)──> Velocity (VPS)
+Velocity ──(plain Minecraft protocol, modern forwarding)──> FCN-S gateway (VPS) ── persistent cache
+FCN-S gateway ══(FCN-S protocol inside WireGuard)══> FCN-S origin (home) ──> Paper
+```
+
+Design (Japanese): [DESIGN.md](DESIGN.md).
+
+## Status
+
+| part | state |
+|---|---|
+| Phase 1: persistent content-addressed cache (pack files, limits, restart, corruption detection) | **implemented and tested** (`internal/store`) |
+| Phase 2: chunk awareness (identifiers, shareable vs player-specific data) | design only |
+| Phase 3: references from home, delivery from the VPS cache | design only |
+| Phase 4: prefetch with bandwidth and priority control | design only |
+| gateway / origin daemons, Minecraft protocol handling | not implemented |
+| measurements on the VPS or with a real Minecraft connection | not done (only synthetic benchmarks on a Mac) |
+
+## The cache (Phase 1)
+
+- Objects are identified by the SHA-256 of their content; storing the same
+  content twice keeps one copy.
+- **Pack store** (default): append-only segment files (64 MiB) with a 52-byte
+  record header (CRC-32C of header and payload, full key). An in-memory
+  open-addressing index (32 bytes per slot, grown as needed) and a 16 MiB LRU
+  of hot objects.
+- Limits: `max_bytes` (default 2 GiB) and a free-space floor `min_free_bytes`
+  (default 5 GiB, statfs). The oldest segment is evicted first; objects read
+  since it was sealed are copied forward (up to 25% of the segment). When
+  even eviction cannot make room, `Put` returns `ErrNoSpace` and the caller
+  sends the data normally.
+- Restart: segments are scanned to rebuild the index; a torn record at the
+  end of the last segment (crash mid-write) is cut off.
+- Corruption: header CRC, key match, payload CRC-32C and SHA-256 are checked
+  on every read; a corrupt object is removed and reported as a miss.
+  `fcns-cache verify` checks everything. CRC-32C only detects accidents;
+  authenticity comes from the (future) authenticated FCN-S protocol.
+- One process per cache directory (flock). Only files the store created,
+  with its own names, are ever deleted.
+- A file-per-object store (`store: files`) exists for comparison.
+
+Synthetic benchmark (`fcns-bench`, MacBook Pro, Apple Silicon, APFS, page
+cache warm; 256 MiB of objects shaped like real chunk packets, mean 4.4 KB):
+
+| | pack | file per object |
+|---|---|---|
+| Put | 61,491 objects/s, CPU 0.66 s | 5,113 objects/s, CPU 9.15 s |
+| Get after restart p50 / p99 | 4.0 / 9.3 µs | 100 / 160 µs |
+| index restore on start | 60 ms | 272 ms |
+| heap after start | 4.0 MiB | 11.7 MiB |
+| disk allocated / files | 259 MiB / 6 | 378 MiB / 60,878 |
+| hit rate, half fits, Zipf reads | 96.2% | 96.6% |
+
+Not measured: the VPS (ext4, 1 vCPU), reads without the page cache.
+Raw results: [benchmarks/results](benchmarks/results).
+
+## Build, test, run
+
+```sh
+scripts/safe-test.sh --class light -- go test ./...
+scripts/safe-test.sh --class full -- go test -race ./...
+go build -o bin/ ./cmd/...
+bin/fcns-cache -c fcns.example.yaml stats      # open (restore) a cache and print its state
+bin/fcns-cache -c fcns.example.yaml verify     # read every object, drop corrupt ones
+scripts/safe-test.sh --class full -- bin/fcns-bench -bytes 256MiB -dump <recorded stream>
+```
+
+`scripts/safe-test.sh` runs a command under disk-space supervision (it
+refuses to start and stops the command when free space is low); see
+[scripts](scripts). Configuration: [fcns.example.yaml](fcns.example.yaml).
+
+## Origin of copied files
+
+- `scripts/check-disk.sh`, `scripts/safe-test.sh`, `scripts/clean-tmp.sh`,
+  `scripts/lib/disk.sh`: copied unchanged from FCN commit `15f3e5c`
+  (same authors, MIT).
+- `go.sum` entries for `gopkg.in/yaml.v3 v3.0.1` (MIT / Apache-2.0), the only
+  dependency, taken from FCN's verified `go.sum`.
+- No Go source was copied from FCN. The design reuses FCN's findings
+  (B8X4, N7V4/A9R5 measurements) and the idea of references, not its code.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
