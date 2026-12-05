@@ -1,0 +1,24 @@
+== rep 1
+write     snapshot     73192 ops/s p50     7.9us p95    17.5us p99     45.1us open       0ms (, scanned 0 MiB) rss   14.1 MiB heap   0.6 swap      0 MiB hit 0.0% verified 0/0
+open      snapshot         0 ops/s p50     0.0us p95     0.0us p99      0.0us open       4ms (snapshot, scanned 0 MiB) rss   10.5 MiB heap   2.3 swap      0 MiB hit 0.0% verified 0/0
+read_random snapshot    193436 ops/s p50     4.2us p95    10.4us p99     20.7us open       0ms (, scanned 0 MiB) rss   13.5 MiB heap   2.4 swap      0 MiB hit 100.0% verified 2000/2000
+open      scan             0 ops/s p50     0.0us p95     0.0us p99      0.0us open      62ms (scan, scanned 258 MiB) rss   14.0 MiB heap   2.8 swap      0 MiB hit 0.0% verified 0/0
+read_random scan        195200 ops/s p50     4.2us p95    10.2us p99     20.2us open       0ms (, scanned 0 MiB) rss   15.2 MiB heap   2.9 swap      0 MiB hit 100.0% verified 2000/2000
+verify    snapshot    203069 ops/s p50     0.0us p95     0.0us p99      0.0us open       4ms (, scanned 0 MiB) rss   15.1 MiB heap   2.4 swap      0 MiB hit 0.0% verified 47007/47007
+capacity  snapshot    184766 ops/s p50     4.1us p95    10.8us p99     23.6us open      17ms (, scanned 0 MiB) rss   13.0 MiB heap   2.3 swap      0 MiB hit 93.7% verified 0/0
+== rep 2
+write     snapshot     80384 ops/s p50     7.8us p95    15.0us p99     29.6us open       0ms (, scanned 0 MiB) rss   15.1 MiB heap   0.7 swap      0 MiB hit 0.0% verified 0/0
+open      snapshot         0 ops/s p50     0.0us p95     0.0us p99      0.0us open       4ms (snapshot, scanned 0 MiB) rss   10.6 MiB heap   2.4 swap      0 MiB hit 0.0% verified 0/0
+read_random snapshot    172395 ops/s p50     4.5us p95    12.0us p99     29.6us open       0ms (, scanned 0 MiB) rss   13.8 MiB heap   2.5 swap      0 MiB hit 100.0% verified 2000/2000
+open      scan             0 ops/s p50     0.0us p95     0.0us p99      0.0us open      65ms (scan, scanned 258 MiB) rss   12.7 MiB heap   2.7 swap      0 MiB hit 0.0% verified 0/0
+read_random scan        164334 ops/s p50     4.4us p95    11.5us p99     28.7us open       0ms (, scanned 0 MiB) rss   15.6 MiB heap   2.8 swap      0 MiB hit 100.0% verified 2000/2000
+verify    snapshot    193960 ops/s p50     0.0us p95     0.0us p99      0.0us open       4ms (, scanned 0 MiB) rss   15.9 MiB heap   2.4 swap      0 MiB hit 0.0% verified 46639/46639
+capacity  snapshot    204383 ops/s p50     3.3us p95    11.1us p99     24.9us open      16ms (, scanned 0 MiB) rss   13.0 MiB heap   2.4 swap      0 MiB hit 93.6% verified 0/0
+== rep 3
+write     snapshot     73937 ops/s p50     8.0us p95    18.7us p99     35.8us open       0ms (, scanned 0 MiB) rss   14.5 MiB heap   0.6 swap      0 MiB hit 0.0% verified 0/0
+open      snapshot         0 ops/s p50     0.0us p95     0.0us p99      0.0us open       4ms (snapshot, scanned 0 MiB) rss    9.4 MiB heap   2.3 swap      0 MiB hit 0.0% verified 0/0
+read_random snapshot    190269 ops/s p50     4.2us p95    10.8us p99     22.4us open       0ms (, scanned 0 MiB) rss   13.2 MiB heap   2.4 swap      0 MiB hit 100.0% verified 2000/2000
+open      scan             0 ops/s p50     0.0us p95     0.0us p99      0.0us open      63ms (scan, scanned 258 MiB) rss   13.6 MiB heap   2.7 swap      0 MiB hit 0.0% verified 0/0
+read_random scan        185095 ops/s p50     4.2us p95    10.5us p99     21.6us open       0ms (, scanned 0 MiB) rss   14.7 MiB heap   2.8 swap      0 MiB hit 100.0% verified 2000/2000
+verify    snapshot    198637 ops/s p50     0.0us p95     0.0us p99      0.0us open       4ms (, scanned 0 MiB) rss   15.1 MiB heap   2.3 swap      0 MiB hit 0.0% verified 46651/46651
+capacity  snapshot    164475 ops/s p50     5.0us p95    11.0us p99     27.5us open      16ms (, scanned 0 MiB) rss   13.3 MiB heap   2.4 swap      0 MiB hit 93.4% verified 0/0

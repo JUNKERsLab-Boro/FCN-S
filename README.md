@@ -38,8 +38,14 @@ Design (Japanese): [DESIGN.md](DESIGN.md).
   since it was sealed are copied forward (up to 25% of the segment). When
   even eviction cannot make room, `Put` returns `ErrNoSpace` and the caller
   sends the data normally.
-- Restart: segments are scanned to rebuild the index; a torn record at the
-  end of the last segment (crash mid-write) is cut off.
+- Restart: an index snapshot (`packs/index.fcsi`, written atomically on
+  Close and when segments fill, at most once a minute) restores the index
+  without reading the data; each segment is checked (size, first and last
+  record headers) and only bytes written after the snapshot are scanned.
+  A damaged or mismatching snapshot falls back to scanning. 1 GiB: 12.9 ms
+  instead of 950 ms, 5 MiB snapshot (0.5% extra writes); recovery after
+  SIGKILL is tested ([benchmarks/LARGE_RESULTS.md](benchmarks/LARGE_RESULTS.md)).
+  A torn record at the end of the last segment (crash mid-write) is cut off.
 - Corruption: header CRC, key match, payload CRC-32C and SHA-256 are checked
   on every read; a corrupt object is removed and reported as a miss.
   `fcns-cache verify` checks everything. CRC-32C only detects accidents;
