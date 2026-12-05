@@ -4,10 +4,15 @@
 # directory to the VPS and running it needs the owner's approval.
 #
 # usage (on the VPS, as an unprivileged user, from this directory):
-#   ./run-vps-bench.sh [reps=3] [bytes=64MiB]
+#   ./run-vps-bench.sh [reps=3] [bytes=64MiB] [mode=small|large]
 #
-# Needs: ./fcns-bench (linux binary for this machine's architecture, from
-# build-vps.sh). Writes ./results/vps-<time>/ (raw.jsonl, log.txt, env.txt,
+# small: fcns-bench (holds its test data in memory: keep bytes <= 64MiB).
+# large: fcns-bigbench (streaming; phases write, open from snapshot, open by
+#        full scan, verify, capacity; reads cold: only the cache's own files
+#        are dropped from the page cache). Suits 256MiB-2GiB.
+#
+# Needs: ./fcns-bench and ./fcns-bigbench (linux binaries for this machine's
+# architecture, from build-vps.sh). Writes ./results/vps-<time>/ (raw.jsonl, log.txt, env.txt,
 # watchdog.log, summary.md). Work data lives in ./work-<time>/ and is removed
 # at the end; nothing else is deleted.
 #
@@ -24,13 +29,17 @@ set -u
 cd "$(dirname "$0")"
 reps=${1:-3}
 bytes=${2:-64MiB}
+mode=${3:-small}
 bin=./fcns-bench
+big=./fcns-bigbench
+case "$mode" in small | large) ;; *) echo "vps-bench: mode must be small or large" >&2; exit 2 ;; esac
 stamp=$(date +%Y%m%d-%H%M%S)
 out="results/vps-$stamp"
 work="$PWD/work-$stamp"
 
 die() { echo "vps-bench: $*" >&2; exit 2; }
 [ -x "$bin" ] || die "missing $bin (build it with build-vps.sh for $(uname -m))"
+[ "$mode" = small ] || [ -x "$big" ] || die "missing $big"
 mem_avail_mib() { awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo; }
 swap_used_mib() { awk '/^SwapTotal:/ {t=$2} /^SwapFree:/ {f=$2} END {print int((t-f)/1024)}' /proc/meminfo; }
 cpu_ticks() { awk '/^cpu / {print $2+$3+$4+$5+$6+$7+$8+$9, $9}' /proc/stat; }
@@ -45,6 +54,7 @@ ncpu=$(nproc)
 load1=$(cut -d' ' -f1 /proc/loadavg)
 [ "$(awk -v l="$load1" -v n="$ncpu" 'BEGIN {print (l < 0.8*n)}')" = 1 ] || die "load average $load1 too high for $ncpu CPU(s)"
 pgrep -x fcns-bench >/dev/null && die "another fcns-bench is running"
+pgrep -x fcns-bigbench >/dev/null && die "another fcns-bigbench is running"
 
 mkdir -p "$out" "$work"
 touch "$work/.vps-bench-work"
@@ -88,7 +98,7 @@ watchdog() {
 		m=$(mem_avail_mib)
 		d=$(free_gib .)
 		l=$(cut -d' ' -f1 /proc/loadavg)
-		pids=$(pgrep -x fcns-bench)
+		pids=$(pgrep -x fcns-bench; pgrep -x fcns-bigbench)
 		r=0
 		for p in $pids; do r=$((r + $(awk '/^VmRSS:/ {print int($2/1024)}' /proc/$p/status 2>/dev/null || echo 0))); done
 		local sw steal
@@ -113,6 +123,23 @@ watchdog() {
 }
 watchdog &
 wd=$!
+
+if [ "$mode" = large ]; then
+	for ((r = 1; r <= reps; r++)); do
+		[ -e "$out/STOPPED" ] && { echo "vps-bench: stopped by the watchdog, see $out/watchdog.log" >&2; exit 75; }
+		d="$work/large-$r"
+		args=(-dir "$d" -seed "$r" -rep "$r" -label vps-large -out "$out/raw.jsonl" -reads 20000 -dropcache)
+		echo "== rep $r large $bytes" >>"$out/log.txt"
+		for ph in "write -bytes $bytes" "open -index snapshot" "open -index scan" "verify" "capacity"; do
+			[ -e "$out/STOPPED" ] && break
+			TMPDIR="$work" run_limited "$big" -phase $ph "${args[@]}" 2>>"$out/log.txt"
+		done
+		rm -rf "$d"
+	done
+	"$big" -phase summarize -in "$out/raw.jsonl" >"$out/summary.md"
+	echo "results: $out"
+	exit 0
+fi
 
 combos=("pack 16MiB" "pack 0" "files 16MiB" "files 0")
 for ((r = 1; r <= reps; r++)); do

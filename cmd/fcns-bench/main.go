@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"fcns/internal/config"
+	"fcns/internal/pagecache"
 	"fcns/internal/store"
 )
 
@@ -443,7 +444,7 @@ func reopenMode() error {
 	kb = nil
 	dir := filepath.Join(root, "cache")
 	if *dropCache {
-		dropFromPageCache(dir)
+		pagecache.DropFiles(dir)
 	}
 	rss0 := rssMiB()
 	t0 := time.Now()

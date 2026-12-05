@@ -10,7 +10,8 @@ arch=${1:-amd64}
 dst="dist/vps-bench-$arch"
 mkdir -p "$dst"
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "$dst/fcns-bench" ./cmd/fcns-bench
+GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "$dst/fcns-bigbench" ./cmd/fcns-bigbench
 cp benchmarks/vps/run-vps-bench.sh benchmarks/vps/README.md "$dst/"
-(cd "$dst" && shasum -a 256 fcns-bench run-vps-bench.sh >SHA256SUMS)
+(cd "$dst" && shasum -a 256 fcns-bench fcns-bigbench run-vps-bench.sh >SHA256SUMS)
 echo "bundle: $dst"
 cat "$dst/SHA256SUMS"
