@@ -1,0 +1,16 @@
+# fcns-gateway (VPS). Velocity's backend server points at gateway.listen.
+gateway:
+  listen: "127.0.0.1:25587"        # only the local Velocity connects
+  origin_addr: "10.77.0.2:17710"   # fcns-origin over WireGuard (example address)
+  auth_key_file: "/etc/fcns/key"   # same key as the origin; 16+ bytes, mode 0600
+  max_conns: 64
+  queue_max: 8MiB                  # per connection, while waiting for a missing object
+  idle_timeout: 90s
+  handshake_timeout: 10s
+cache:
+  dir: "/var/lib/fcns/cache"
+  max_bytes: 2GiB
+  min_free_bytes: 5GiB
+  ram_cache_bytes: 8MiB            # small VPS: see benchmarks/STAGE_B_RESULTS.md
+  index_snapshot: true
+  snapshot_interval: 1m

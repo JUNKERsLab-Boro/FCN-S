@@ -1,0 +1,12 @@
+# fcns-origin (home). Listens only on the WireGuard address.
+origin:
+  listen: "10.77.0.2:17710"        # example WireGuard address
+  target_addr: "127.0.0.1:25565"   # Paper, bound to 127.0.0.1
+  auth_key_file: "/etc/fcns/key"
+  known_file: "/var/lib/fcns/known.fcsk"
+  known_max: 1000000
+  max_conns: 64
+  hold_max: 4MiB                   # per connection, referenced frames kept until acknowledged
+  min_chunk: 256
+  idle_timeout: 90s
+  handshake_timeout: 10s

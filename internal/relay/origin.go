@@ -46,7 +46,7 @@ type OriginStats struct {
 	RawBytes                       atomic.Uint64 // application bytes sent as RAW (both directions' server side: to gateway)
 	Refs, RefBytes                 atomic.Uint64 // references sent and the bytes they stood for
 	Datas, DataBytes               atomic.Uint64 // cacheable frames sent in full
-	Wants                          atomic.Uint64 // references the gateway could not resolve
+	Wants, WantBytes               atomic.Uint64 // references the gateway could not resolve
 	WireOut                        atomic.Uint64 // bytes written to tunnels
 	PassthroughConns, TrackedConns atomic.Uint64
 }
@@ -280,6 +280,7 @@ func (o *Origin) handle(tc net.Conn) {
 					return
 				}
 				o.Stats.Wants.Add(1)
+				o.Stats.WantBytes.Add(uint64(len(f.frame)))
 				o.Known.Forget(f.key)
 				o.Stats.Datas.Add(1)
 				o.Stats.DataBytes.Add(uint64(len(f.frame)))

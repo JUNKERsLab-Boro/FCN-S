@@ -1,0 +1,97 @@
+// Command fcns-gateway runs on the VPS: Velocity connects to it, and it
+// relays each connection to fcns-origin over WireGuard, answering cached
+// chunk references from its persistent disk cache.
+//
+//	fcns-gateway -c fcns-gateway.yaml
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"fcns/internal/config"
+	"fcns/internal/relay"
+	"fcns/internal/statsdump"
+)
+
+func main() {
+	path := flag.String("c", "fcns-gateway.yaml", "configuration file")
+	flag.Parse()
+	if err := run(*path); err != nil {
+		fmt.Fprintln(os.Stderr, "fcns-gateway:", err)
+		os.Exit(1)
+	}
+}
+
+func run(path string) error {
+	f, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	if f.Gateway == nil {
+		return fmt.Errorf("%s: no gateway section", path)
+	}
+	gc := f.Gateway
+	key, err := config.AuthKey(gc.AuthKeyFile)
+	if err != nil {
+		return err
+	}
+	if f.Cache.Store == "files" {
+		return fmt.Errorf("the gateway needs the pack store")
+	}
+	st, err := f.Cache.Open()
+	if err != nil {
+		return err
+	}
+	defer st.Close() // writes the index snapshot
+	epoch, err := relay.LoadEpoch(f.Cache.Dir)
+	if err != nil {
+		return err
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ln, err := net.Listen("tcp", gc.Listen)
+	if err != nil {
+		return err
+	}
+	g := &relay.Gateway{OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
+		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger}
+	statsdump.Install(logger, func() any {
+		gs, cs := &g.Stats, st.Stats()
+		return map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),
+			"RefMisses": gs.RefMisses.Load(), "Datas": gs.Datas.Load(), "DataBytes": gs.DataBytes.Load(), "Stored": gs.Stored.Load(),
+			"StoreErrors": gs.StoreErrors.Load(), "Corrupt": gs.Corrupt.Load(), "ToClient": gs.ToClient.Load(),
+			"FromClient": gs.FromClient.Load(), "CacheObjects": uint64(cs.Objects), "CacheDiskBytes": uint64(cs.DiskBytes)}
+	})
+	s := st.Stats()
+	logger.Info("fcns-gateway listening", "listen", ln.Addr().String(), "origin", gc.OriginAddr,
+		"cache_objects", s.Objects, "cache_mib", s.DiskBytes>>20, "open_mode", s.OpenMode, "open", s.OpenDuration)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan error, 1)
+	go func() { done <- g.Serve(ln) }()
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-sig:
+			logger.Info("shutting down")
+			g.Close(10 * time.Second)
+			<-done
+			return nil
+		case err := <-done:
+			return err
+		case <-tick.C:
+			cs := st.Stats()
+			logger.Info("fcns-gateway stats", "conns", g.Stats.Conns.Load(), "ref_hits", g.Stats.RefHits.Load(),
+				"ref_hit_bytes", g.Stats.RefHitBytes.Load(), "ref_misses", g.Stats.RefMisses.Load(), "data", g.Stats.Datas.Load(),
+				"stored", g.Stats.Stored.Load(), "store_errors", g.Stats.StoreErrors.Load(), "corrupt", g.Stats.Corrupt.Load(),
+				"cache_objects", cs.Objects, "cache_mib", cs.DiskBytes>>20)
+		}
+	}
+}
