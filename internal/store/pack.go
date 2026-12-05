@@ -43,6 +43,7 @@ type segment struct {
 	live    int64 // payload bytes of indexed objects
 	sealed  bool
 	sealGen uint32 // access generation when sealed
+	lastOff int64  // offset of the last record, -1 if none
 }
 
 // Pack is the segment-file store. Use OpenPack.
@@ -63,6 +64,8 @@ type Pack struct {
 	freeVal int64
 	st      Stats
 	closed  bool
+
+	lastSnapshot time.Time
 }
 
 func segPath(dir string, id uint32) string { return filepath.Join(dir, fmt.Sprintf("%08d.pack", id)) }
@@ -114,9 +117,10 @@ func (p *Pack) active() *segment {
 	return p.segs[p.order[len(p.order)-1]]
 }
 
-// load scans every segment, oldest first, rebuilding the index. A record
-// that fails its checks ends its segment: the last segment is truncated
-// there (a torn write), an older one keeps its valid prefix.
+// load restores the index: from the snapshot (plus what was appended after
+// it) when it is usable, otherwise by scanning every segment, oldest first.
+// A record that fails its checks ends its segment's valid data: the last
+// segment is truncated there (a torn write), an older one keeps its prefix.
 func (p *Pack) load() error {
 	ents, err := os.ReadDir(p.dir)
 	if err != nil {
@@ -133,49 +137,79 @@ func (p *Pack) load() error {
 		}
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	verify := boolOr(p.cfg.VerifyOnOpen, true)
-	for n, id := range ids {
+	files := make(map[uint32]*os.File, len(ids))
+	sizes := make(map[uint32]int64, len(ids))
+	closeAll := func() {
+		for _, g := range files {
+			g.Close()
+		}
+	}
+	for _, id := range ids {
 		f, err := os.OpenFile(segPath(p.dir, id), os.O_RDWR, 0o600)
 		if err != nil {
+			closeAll()
 			return err
 		}
 		fi, err := f.Stat()
 		if err != nil {
 			f.Close()
+			closeAll()
 			return err
 		}
-		s := &segment{id: id, f: f, sealed: true}
+		files[id], sizes[id] = f, fi.Size()
+	}
+	os.Remove(filepath.Join(p.dir, snapshotTmpName)) // an interrupted snapshot write
+	if boolOr(p.cfg.IndexSnapshot, true) {
+		if ok, err := p.loadFromSnapshot(ids, files, sizes); ok || err != nil {
+			return err
+		}
+	}
+	p.resetIndex()
+	verify := boolOr(p.cfg.VerifyOnOpen, true)
+	for n, id := range ids {
+		s := &segment{id: id, f: files[id], sealed: true, lastOff: -1}
 		p.segs[id] = s
 		p.order = append(p.order, id)
-		valid, bad := p.scan(s, fi.Size(), verify)
-		s.size = valid
-		if valid < fi.Size() {
-			p.st.RecoveredBytes += uint64(fi.Size() - valid)
-			if bad {
-				p.st.Corrupt++
-			}
-			if n == len(ids)-1 {
-				if err := f.Truncate(valid); err != nil {
-					return err
-				}
+		if err := p.finishSegment(s, 0, sizes[id], verify, n == len(ids)-1); err != nil {
+			return err
+		}
+	}
+	p.st.OpenMode = "scan"
+	return nil
+}
+
+// finishSegment scans s from offset from to size and settles its size,
+// truncating a torn tail when it is the last segment.
+func (p *Pack) finishSegment(s *segment, from, size int64, verify, last bool) error {
+	valid, bad := p.scan(s, from, size, verify)
+	s.size = valid
+	p.st.ScannedBytes += uint64(valid - from)
+	if valid < size {
+		p.st.RecoveredBytes += uint64(size - valid)
+		if bad {
+			p.st.Corrupt++
+		}
+		if last {
+			if err := s.f.Truncate(valid); err != nil {
+				return err
 			}
 		}
-		p.disk += fi.Size()
-		if n == len(ids)-1 {
-			p.disk -= fi.Size() - valid
-			s.sealed = false
-		}
+	}
+	p.disk += size
+	if last {
+		p.disk -= size - valid
+		s.sealed = false
 	}
 	return nil
 }
 
 // scan indexes the records of s; it returns the length of the valid prefix
 // and whether it stopped at a damaged record (rather than a clean end).
-func (p *Pack) scan(s *segment, size int64, verify bool) (int64, bool) {
-	r := bufio.NewReaderSize(io.NewSectionReader(s.f, 0, size), 1<<20)
+func (p *Pack) scan(s *segment, from, size int64, verify bool) (int64, bool) {
+	r := bufio.NewReaderSize(io.NewSectionReader(s.f, from, size-from), 1<<20)
 	var hdr [recordHeaderLen]byte
 	var buf []byte
-	off := int64(0)
+	off := from
 	for off < size {
 		if size-off < recordHeaderLen {
 			return off, true
@@ -215,6 +249,7 @@ func (p *Pack) scan(s *segment, size int64, verify bool) (int64, bool) {
 				p.dropLoc(old)
 			}
 		}
+		s.lastOff = off
 		off += recordHeaderLen + int64(n)
 	}
 	return off, false
@@ -303,9 +338,31 @@ func (p *Pack) rotate() error {
 	if err != nil {
 		return err
 	}
-	p.segs[id] = &segment{id: id, f: f}
+	p.segs[id] = &segment{id: id, f: f, lastOff: -1}
 	p.order = append(p.order, id)
+	if id > 1 && p.snapshotDue() {
+		if err := p.writeSnapshot(); err != nil {
+			p.st.SnapshotErrors++
+		}
+	}
 	return nil
+}
+
+// snapshotDue: snapshots are on, periodic ones are allowed and the last one
+// is at least SnapshotInterval old.
+func (p *Pack) snapshotDue() bool {
+	return boolOr(p.cfg.IndexSnapshot, true) && p.cfg.SnapshotInterval > 0 &&
+		time.Since(p.lastSnapshot) >= p.cfg.SnapshotInterval
+}
+
+// Snapshot writes the index snapshot now.
+func (p *Pack) Snapshot() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return ErrClosed
+	}
+	return p.writeSnapshot()
 }
 
 func (p *Pack) seal(s *segment) error {
@@ -345,6 +402,7 @@ func (p *Pack) appendRecord(kind byte, k Key, payload []byte) (*segment, int64, 
 		}
 	}
 	off := a.size
+	a.lastOff = off
 	a.size += need
 	p.disk += need
 	p.freeVal -= need
@@ -590,6 +648,9 @@ func (p *Pack) Close() error {
 	var err error
 	if a := p.active(); a != nil && p.cfg.Sync != SyncNever {
 		err = a.f.Sync()
+	}
+	if err == nil && boolOr(p.cfg.IndexSnapshot, true) {
+		err = p.writeSnapshot()
 	}
 	p.closeFiles()
 	p.lock.release()

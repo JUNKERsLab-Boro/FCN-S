@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestParseSize(t *testing.T) {
@@ -25,7 +26,8 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := f.Cache
-	if c.MaxBytes != 2<<30 || c.MinFreeBytes != 5<<30 || c.RAMCacheBytes != 16<<20 || c.Store != "pack" {
+	if c.MaxBytes != 2<<30 || c.MinFreeBytes != 5<<30 || c.RAMCacheBytes != 16<<20 || c.Store != "pack" ||
+		c.IndexSnapshot == nil || !*c.IndexSnapshot || c.SnapshotInterval != time.Minute {
 		t.Fatalf("%+v", c)
 	}
 }

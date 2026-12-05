@@ -20,4 +20,10 @@ cache:
   hot_copy_fraction: 0.25 # pack: share of an evicted segment kept for recently used objects
   sync: seal              # seal (fsync per segment), always (per object), never
   verify_hash: true       # check SHA-256 on every read
-  verify_on_open: true    # check every record's CRC-32C when starting
+  verify_on_open: true    # check the CRC-32C of every record read when starting
+  # Index snapshot (packs/index.fcsi): start without reading every segment.
+  # Written atomically on shutdown and, at most once per snapshot_interval,
+  # when a segment fills. A snapshot that does not match the files is ignored
+  # (full scan); reads always re-check every record.
+  index_snapshot: true
+  snapshot_interval: 1m

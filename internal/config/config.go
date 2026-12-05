@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -63,6 +64,9 @@ type Cache struct {
 	Sync            string  `yaml:"sync"`
 	VerifyHash      *bool   `yaml:"verify_hash"`
 	VerifyOnOpen    *bool   `yaml:"verify_on_open"`
+	// IndexSnapshot / SnapshotInterval: pack index snapshot (default on, 1m)
+	IndexSnapshot    *bool         `yaml:"index_snapshot"`
+	SnapshotInterval time.Duration `yaml:"snapshot_interval"`
 }
 
 // File is the whole configuration file.
@@ -99,6 +103,7 @@ func (c Cache) StoreConfig() store.Config {
 		RAMCacheBytes: int64(c.RAMCacheBytes), IndexMaxEntries: c.IndexMaxEntries,
 		HotCopyFraction: c.HotCopyFraction, Sync: c.Sync,
 		VerifyHash: c.VerifyHash, VerifyOnOpen: c.VerifyOnOpen,
+		IndexSnapshot: c.IndexSnapshot, SnapshotInterval: c.SnapshotInterval,
 	}
 }
 

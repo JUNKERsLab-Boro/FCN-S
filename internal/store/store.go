@@ -80,7 +80,13 @@ type Config struct {
 	HotCopyFraction float64 // pack: share of an evicted segment that may be copied forward (default 0.25)
 	Sync            string  // pack: SyncSeal, SyncAlways or SyncNever
 	VerifyHash      *bool   // check SHA-256 on every read (default true)
-	VerifyOnOpen    *bool   // pack: check every record's CRC when opening (default true)
+	VerifyOnOpen    *bool   // pack: check every scanned record's CRC when opening (default true)
+	// IndexSnapshot: pack: save the index (packs/index.fcsi) on Close and on
+	// segment seals, and start from it (default true).
+	IndexSnapshot *bool
+	// SnapshotInterval: pack: least time between snapshots written at seals
+	// (default 1 minute; negative: only on Close).
+	SnapshotInterval time.Duration
 
 	// FreeSpace reports free bytes on the filesystem holding Dir. Tests
 	// replace it; nil means statfs.
@@ -136,6 +142,9 @@ func (c Config) withDefaults() (Config, error) {
 	if c.Sync == "" {
 		c.Sync = SyncSeal
 	}
+	if c.SnapshotInterval == 0 {
+		c.SnapshotInterval = time.Minute
+	}
 	if c.FreeCheckInterval == 0 {
 		c.FreeCheckInterval = time.Second
 	}
@@ -173,6 +182,16 @@ type Stats struct {
 	Corrupt        uint64 // objects found corrupt (on read or when opening)
 	RecoveredBytes uint64 // bytes cut from torn segment tails when opening
 	OpenDuration   time.Duration
+	// pack: how the last open restored the index
+	OpenMode         string // "snapshot" or "scan"
+	SnapshotSegments int    // segments trusted from the snapshot
+	ScannedBytes     uint64 // segment bytes read while opening
+	// pack: snapshot writes since open
+	SnapshotWrites    uint64
+	SnapshotBytes     uint64 // total bytes written to snapshots
+	LastSnapshotBytes int64
+	SnapshotTime      time.Duration
+	SnapshotErrors    uint64
 
 	// gauges
 	Objects   int

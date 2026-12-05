@@ -347,6 +347,8 @@ func TestPackCorruptionDetectedOnRead(t *testing.T) {
 // objects before it survive, the damaged one and later ones are dropped.
 func TestPackCorruptionDetectedOnOpen(t *testing.T) {
 	c := testConfig(t)
+	off := false
+	c.IndexSnapshot = &off // full scan; with a snapshot the damage is caught on read (snapshot_test.go)
 	s, _ := OpenPack(c)
 	var keys []Key
 	for i := 0; i < 10; i++ {
@@ -618,4 +620,19 @@ func TestVerifyRemovesCorrupt(t *testing.T) {
 			t.Fatalf("checked %d removed %d err %v", checked, removed, err)
 		}
 	})
+}
+
+// Bulk-loading entries in hash order must stay fast once reserved.
+func TestTableReserveSortedLoad(t *testing.T) {
+	src := newTable(20000)
+	for i := 0; i < 20000; i++ {
+		src.put(prefix(KeyOf([]byte(fmt.Sprint("r", i)))), slot{seg: 1})
+	}
+	dst := newTable(20000)
+	dst.reserve(20000)
+	slots := len(dst.slots)
+	src.each(func(s *slot) bool { dst.put(s.k, *s); return false }) // slot order = hash order
+	if dst.live != 20000 || len(dst.slots) != slots {
+		t.Fatalf("live %d, slots %d -> %d", dst.live, slots, len(dst.slots))
+	}
 }
