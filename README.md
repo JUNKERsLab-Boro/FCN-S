@@ -19,11 +19,11 @@ Design (Japanese): [DESIGN.md](DESIGN.md).
 | part | state |
 |---|---|
 | Phase 1: persistent content-addressed cache (pack files, limits, restart, corruption detection) | **implemented and tested** (`internal/store`) |
-| Phase 2: chunk awareness (identifiers, shareable vs player-specific data) | design only |
-| Phase 3: references from home, delivery from the VPS cache | design only |
+| Phase 2: chunk awareness | partial: only play-state Chunk Data (0x2c) of protocol 774 is cached, keyed by SHA-256 of the whole frame (`internal/mc`) |
+| Phase 3: references from home, delivery from the VPS cache | **implemented and tested** (`internal/relay`, `internal/wire`, `cmd/fcns-gateway`, `cmd/fcns-origin`), tunnel protocol FCN-S v1, **not compatible with FCN v2/v3/v4** |
 | Phase 4: prefetch with bandwidth and priority control | design only |
-| gateway / origin daemons, Minecraft protocol handling | not implemented |
-| measurements on the VPS or with a real Minecraft connection | not done (only synthetic benchmarks on a Mac) |
+| deployment and rollback | [docs/DEPLOY.md](docs/DEPLOY.md) (not yet performed) |
+| measurements | synthetic relay benchmark vs FCN v4 on a Mac (`benchmarks/run-relay.sh`); one real Minecraft first join through Velocity and FCN-S on a Mac; none on the VPS |
 
 ## The cache (Phase 1)
 
