@@ -1,7 +1,7 @@
 # FCN-S の本番導入と切り戻し（手順書・未実施）
 
 構成: Velocity（VPS）→ fcns-gateway（VPS）→ WireGuard → fcns-origin（自宅）→ Paper 1.21.11。
-FCN-S のトンネルプロトコル v1 は FCN v2/v3/v4 と互換性がない。gateway と origin は必ず両方 FCN-S にする。
+FCN-S のトンネルプロトコル v2 は FCN v2/v3/v4 とも、FCN-S v1（S8F4）とも互換性がない（版の違う相手はハンドシェイクで拒否される）。gateway と origin は必ず両方 FCN-S にする。
 FCN v4 と同時に動かせるように、FCN-S は別のポートを使う。そのため、切り替えは Velocity のバックエンドのアドレスを変えるだけで済む。
 
 **この手順は、まだ一度も実施していない。** 実施前に必ず所有者の承認を得ること。
