@@ -104,12 +104,6 @@ function own(name, proc, ports, cmd) {
 }
 async function stopProc(p, graceMs = 8000) {
   if (!p || p.exitCode !== null || p.signalCode !== null) return;
-  if (p.wanRemote) { // remote gateway: EOF on stdin makes the wrapper send SIGTERM and wait
-    p.stdin.end();
-    await Promise.race([new Promise((r) => p.once('exit', r)), sleep(20000)]);
-    if (p.exitCode === null && p.signalCode === null) p.kill('SIGTERM');
-    return;
-  }
   p.kill('SIGTERM');
   await Promise.race([new Promise((r) => p.once('exit', r)), sleep(graceMs)]);
   if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
@@ -158,7 +152,6 @@ function startMonitor() {
       if (s.pressure !== null && s.pressure >= 2) { safety.pressureHigh = (safety.pressureHigh ?? 0) + 1; if (safety.pressureHigh >= 3) stop(`memory pressure warning for ${safety.pressureHigh} samples`); } else safety.pressureHigh = 0;
       if (s.swapUsedMiB !== null && b.swapUsedMiB !== null && s.swapUsedMiB - b.swapUsedMiB > LIMITS.maxSwapGrowMiB) stop(`swap grew ${(s.swapUsedMiB - b.swapUsedMiB).toFixed(0)} MiB`);
       if (s.idle !== null && s.idle < LIMITS.minIdlePct) { safety.idleLow++; if (safety.idleLow >= LIMITS.idleSamples) stop(`CPU idle below ${LIMITS.minIdlePct}% for ${safety.idleLow} samples`); } else safety.idleLow = 0;
-      if (WAN.enabled && (++WAN.tick % 5 === 0)) await wanSample(stop);
       if (s.load1 > LIMITS.maxLoad1) stop(`load average ${s.load1.toFixed(1)} > ${LIMITS.maxLoad1}`);
       const worldGiB = dirGiB(path.join(SERVER_DIR, WORLD));
       if (worldGiB > LIMITS.maxWorldGiB) stop(`test world grew to ${worldGiB.toFixed(2)} GiB`);
@@ -318,7 +311,6 @@ function startFCNS(dir) {
   const orCfg = `origin:\n  listen: "127.0.0.1:${PORTS.origin}"\n  target_addr: "127.0.0.1:${PORTS.paper}"\n  auth_key_file: "${key}"\n  known_file: "${path.join(dir, 'known.fcsk')}"\n`;
   fs.writeFileSync(path.join(dir, 'gateway.yaml'), gwCfg);
   fs.writeFileSync(path.join(dir, 'origin.yaml'), orCfg);
-  if (WAN.active) return { gwCfg: WAN.gwCfg, orCfg }; // gateway: started by withRun on the VPS
   for (const role of ['origin', 'gateway']) spawnFCN(role, dir);
   return { gwCfg, orCfg };
 }
@@ -335,7 +327,6 @@ function startFCN(modeKey, dir) {
   return { gwCfg, orCfg };
 }
 function spawnFCN(role, dir) {
-  if (role === 'gateway' && WAN.active) return spawnRemoteGateway(dir);
   const env = { ...process.env, GOMAXPROCS: String(LIMITS.goProcs), GOMEMLIMIT: '512MiB' };
   {
     const bin = wanRun && role === 'gateway' ? path.join(HERE, 'wan-gateway.sh') : path.join(ROOT, 'bin', `${fcnPrefix}-${role}`);
@@ -361,7 +352,7 @@ async function fcnDump(role) {
   if (!p || p.exitCode !== null) return null;
   const out = fcn.out[role];
   const start = out.length;
-  if (p.wanRemote) p.stdin.write('usr1\n'); else p.kill('SIGUSR1');
+  p.kill('SIGUSR1');
   const end = Date.now() + 3000;
   while (Date.now() < end) {
     for (let i = start; i < out.length; i++) {
@@ -616,8 +607,8 @@ async function withRun(modeKey, rate, label, fn) {
       // loopback-only forwards: players' side -> remote gateway (or raw path),
       // remote -> home shaper (counts the bytes that cross the WAN)
       const fw = isFcn
-        ? ['-L', `${PORTS.gateway}:127.0.0.1:${PORTS.gateway}`, '-R', `${PORTS.shaperTunnel}:127.0.0.1:${PORTS.shaperTunnel}`]
-        : ['-L', `${PORTS.gateway}:127.0.0.1:${WAN.rport}`, '-R', `${WAN.rport}:127.0.0.1:${PORTS.shaperRaw}`];
+        ? ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${PORTS.gateway}`, '-R', `127.0.0.1:${PORTS.shaperTunnel}:127.0.0.1:${PORTS.shaperTunnel}`]
+        : ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${WAN.rport}`, '-R', `127.0.0.1:${WAN.rport}:127.0.0.1:${PORTS.shaperRaw}`];
       tunnel = own('wan-tunnel', spawn('ssh', ['-N', '-o', 'ExitOnForwardFailure=yes', ...fw, ...sshArgs()], { stdio: ['ignore', 'ignore', 'pipe'] }), [PORTS.gateway], 'ssh -N (WAN forwards)');
       lines(tunnel.stderr, (l) => log('wan-tunnel:', l));
       ctx.vps = [];
@@ -632,18 +623,7 @@ async function withRun(modeKey, rate, label, fn) {
       await sleep(1500);
       if (tunnel.exitCode !== null) throw new Error('ssh forward failed to start');
     }
-    if (m?.wan) await wanPrepareRun(ctx);
-    if (isFcn && m?.wan) {
-      cfgs = startFCN(modeKey, dir);
-      spawnFCN('origin', dir);
-      await startShaper(PORTS.shaperTunnel, PORTS.origin, rate);
-      await waitLine(fcn.out.origin, 'fcns-origin listening', 10000);
-      await startWanTunnel();
-      spawnFCN('gateway', dir);
-      await waitLine(fcn.out.gateway, 'fcns-gateway listening', 30000);
-      ctx.port = PORTS.gateway;
-      ctx.wan = { host: 'VPS (ConoHa)', path: 'SSH -L/-R (not WireGuard)', remoteGateway: `127.0.0.1:${WAN.gwPort}`, remoteTunnel: `127.0.0.1:${WAN.tunPort}` };
-    } else if (isFcn) {
+    if (isFcn) {
       cfgs = startFCN(modeKey, dir);
       await startShaper(PORTS.shaperTunnel, PORTS.origin, rate);
       await waitLine(fcn.out.origin, `${fcnPrefix}-origin listening`, 10000);
@@ -1399,212 +1379,6 @@ async function planSendRate(modes, reps, rates) {
   }
 }
 
-// ---------- F7D1: WAN test with the gateway on the VPS (SSH, not WireGuard) ----------
-// The VPS side is only: a directory ~/fcns-wan owned by the SSH user, one
-// fcns-gateway process listening on 127.0.0.1, and SSH port forwards bound to
-// 127.0.0.1 on both ends. Nothing public, no root, no service changes.
-const WAN = {
-  enabled: false, active: false, tick: 0, samples: [], highLoad: 0,
-  host: process.env.FCNS_WAN_HOST ?? '', key: path.join(os.homedir(), '.ssh', 'conoha_ed25519'),
-  dir: 'fcns-wan', gwPort: 27587, tunPort: 27710, tunnel: null, tunnelOut: [], run: 0, gwCfg: null,
-  limits: { minMemAvailMiB: 128, maxLoad1: 2.0, loadSamples: 2, minDiskGiB: 5, maxGatewayRssMiB: 200 },
-};
-function sshArgs() {
-  return ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'IdentitiesOnly=yes', '-o', 'ConnectTimeout=10',
-    '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3', '-i', WAN.key];
-}
-function ssh(cmd, input = null, timeoutMs = 60000) {
-  return new Promise((resolve, reject) => {
-    const p = spawn('ssh', [...sshArgs(), WAN.host, cmd], { stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '';
-    p.stdout.on('data', (d) => { out += d; });
-    p.stderr.on('data', (d) => { err += d; });
-    const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
-    p.on('exit', (code) => { clearTimeout(t); code === 0 ? resolve(out) : reject(new Error(`ssh exit ${code}: ${err.trim().slice(0, 300)}`)); });
-    p.stdin.end(input ?? undefined);
-  });
-}
-function scp(local, remote) {
-  return execFileP('scp', [...sshArgs(), '-q', local, `${WAN.host}:${remote}`], { timeout: 300000 });
-}
-function portOpen(port) {
-  return new Promise((r) => { const c = net.connect(port, '127.0.0.1'); c.once('connect', () => { c.destroy(); r(true); }); c.once('error', () => r(false)); });
-}
-async function wanSetup() {
-  if (!WAN.host) throw new Error('FCNS_WAN_HOST is not set (user@host)');
-  WAN.enabled = true;
-  const bin = path.join(ROOT, '.tmp', 'f7d1');
-  for (const b of ['fcns-gateway']) if (!fs.existsSync(path.join(bin, b))) throw new Error(`missing ${bin}/${b} (GOOS=linux GOARCH=amd64 build)`);
-  const pre = await ssh(`set -e; ss -ltnH | awk '{print $4}' | grep -E ':(${WAN.gwPort}|${WAN.tunPort})$' || true; test ! -e ~/${WAN.dir} && echo fresh || echo exists`);
-  if (/:\d+/.test(pre)) throw new Error(`VPS port ${WAN.gwPort} or ${WAN.tunPort} in use: ${pre.trim()}`);
-  if (!pre.includes('fresh')) throw new Error(`~/${WAN.dir} already exists on the VPS; refusing to reuse it`);
-  await ssh(`mkdir -m 700 ~/${WAN.dir}`);
-  await scp(path.join(bin, 'fcns-gateway'), `${WAN.dir}/fcns-gateway`);
-  const local = crypto.createHash('sha256').update(fs.readFileSync(path.join(bin, 'fcns-gateway'))).digest('hex');
-  const remote = (await ssh(`sha256sum ~/${WAN.dir}/fcns-gateway`)).split(' ')[0];
-  if (local !== remote) throw new Error('gateway binary checksum differs after copy');
-  WAN.binarySha256 = local;
-  log(`VPS: ~/${WAN.dir} created, gateway binary copied (sha256 ${local.slice(0, 12)}...)`);
-}
-async function wanTeardown() {
-  if (!WAN.enabled) return;
-  await stopWanTunnel().catch(() => {});
-  // the test's own directory only, after its gateway has exited
-  const left = await ssh(`pgrep -u "$(id -u)" -f '${WAN.dir}/|fcns-gateway' -l || true`).catch((e) => `?${e.message}`);
-  if (left.trim()) { log(`VPS: processes still present, directory kept: ${left.trim()}`); WAN.teardown = { leftProcesses: left.trim(), removed: false }; return; }
-  await ssh(`rm -rf -- ~/${WAN.dir}`);
-  const ports = await ssh(`ss -ltnH | awk '{print $4}' | grep -E ':(${WAN.gwPort}|${WAN.tunPort})$' || true`);
-  WAN.teardown = { removed: true, portsLeft: ports.trim() };
-  log(`VPS: ~/${WAN.dir} removed; test ports still bound: ${ports.trim() || 'none'}`);
-}
-// Each run gets its own key and cache directory on the VPS (a cold cache for F1).
-async function wanPrepareRun(ctx) {
-  WAN.active = true;
-  WAN.run++;
-  const rd = `${WAN.dir}/run${WAN.run}`;
-  const key = fs.readFileSync(path.join(ctx.dir, 'fcns.key'), 'utf8');
-  WAN.gwCfg = `gateway:\n  listen: "127.0.0.1:${WAN.gwPort}"\n  origin_addr: "127.0.0.1:${WAN.tunPort}"\n  auth_key_file: "key"\n` +
-    `cache:\n  dir: "cache"\n  max_bytes: 256MiB\n  min_free_bytes: 5GiB\n  segment_bytes: 64MiB\n  ram_cache_bytes: 8MiB\n`;
-  await ssh(`umask 077; mkdir ~/${rd} && cat > ~/${rd}/key`, key);
-  await ssh(`umask 077; cat > ~/${rd}/gateway.yaml`, WAN.gwCfg);
-  WAN.runDir = rd;
-}
-function spawnRemoteGateway(_dir) {
-  const rc = `cd ~/${WAN.runDir} && { GOMAXPROCS=1 GOMEMLIMIT=128MiB nice -n 10 ../fcns-gateway -c gateway.yaml </dev/null & p=$!; ` +
-    `while read l; do [ "$l" = usr1 ] && kill -USR1 $p; done; kill -TERM $p; wait $p; }`;
-  const p = own('gateway', spawn('ssh', [...sshArgs(), WAN.host, rc], { stdio: ['pipe', 'ignore', 'pipe'] }), [], `ssh VPS: fcns-gateway (127.0.0.1:${WAN.gwPort})`);
-  p.wanRemote = true;
-  fcn.gateway = p;
-  fcn.out.gateway = [];
-  lines(p.stderr, (l) => { fcn.out.gateway.push(l); if (fcn.out.gateway.length > 5000) fcn.out.gateway.splice(0, 1000); });
-  return p;
-}
-async function startWanTunnel() {
-  for (let attempt = 1; attempt <= 6; attempt++) {
-    const a = [...sshArgs(), '-N', '-o', 'ExitOnForwardFailure=yes',
-      '-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${WAN.gwPort}`, '-R', `127.0.0.1:${WAN.tunPort}:127.0.0.1:${PORTS.shaperTunnel}`, WAN.host];
-    const p = own('sshtunnel', spawn('ssh', a, { stdio: ['ignore', 'ignore', 'pipe'] }), [PORTS.gateway], 'ssh -N -L 127.0.0.1 -R 127.0.0.1 (F7D1 tunnel)');
-    const out = [];
-    lines(p.stderr, (l) => out.push(l));
-    for (let i = 0; i < 100 && p.exitCode === null; i++) {
-      if (await portOpen(PORTS.gateway)) { await sleep(1500); break; }
-      await sleep(100);
-    }
-    if (p.exitCode === null && await portOpen(PORTS.gateway)) { WAN.tunnel = p; return; }
-    await stopProc(p, 2000);
-    log(`ssh tunnel attempt ${attempt} failed: ${out.join(' ').slice(0, 200)}`);
-    await sleep(5000);
-  }
-  throw new Error('ssh tunnel could not be established');
-}
-async function stopWanTunnel() { if (WAN.tunnel) { await stopProc(WAN.tunnel, 3000); WAN.tunnel = null; } }
-async function wanSample(stop) {
-  try {
-    const o = await ssh(`cat /proc/loadavg; grep -E '^(MemAvailable|SwapFree|SwapTotal):' /proc/meminfo; df -Pk ~ | tail -1; ps -o rss= -C fcns-gateway | head -1; du -sk ~/${WAN.dir} 2>/dev/null | cut -f1`, null, 15000);
-    const ln = o.trim().split('\n');
-    const kb = (re) => Number((re.exec(o) ?? [])[1] ?? NaN);
-    const s = {
-      t: Date.now(), load1: Number(ln[0].split(' ')[0]), memAvailMiB: kb(/MemAvailable:\s+(\d+)/) / 1024,
-      swapUsedMiB: (kb(/SwapTotal:\s+(\d+)/) - kb(/SwapFree:\s+(\d+)/)) / 1024,
-      diskFreeGiB: Number(ln[4]?.trim().split(/\s+/)[3]) / 2 ** 20, gatewayRssMiB: ln[5] ? Number(ln[5]) / 1024 : null,
-      testDirMiB: ln[6] ? Number(ln[6]) / 1024 : null,
-    };
-    WAN.samples.push(s);
-    const L = WAN.limits;
-    if (s.memAvailMiB < L.minMemAvailMiB) stop(`VPS MemAvailable ${s.memAvailMiB.toFixed(0)} MiB < ${L.minMemAvailMiB}`);
-    if (s.diskFreeGiB < L.minDiskGiB) stop(`VPS free disk ${s.diskFreeGiB.toFixed(1)} GiB < ${L.minDiskGiB}`);
-    if (s.gatewayRssMiB !== null && s.gatewayRssMiB > L.maxGatewayRssMiB) stop(`VPS gateway RSS ${s.gatewayRssMiB.toFixed(0)} MiB > ${L.maxGatewayRssMiB}`);
-    if (s.load1 > L.maxLoad1) { if (++WAN.highLoad >= L.loadSamples) stop(`VPS load ${s.load1} > ${L.maxLoad1}`); } else WAN.highLoad = 0;
-  } catch (e) { WAN.samples.push({ t: Date.now(), error: String(e.message).slice(0, 200) }); }
-}
-
-// One run through the VPS: connect, re-login, two bots, link loss, gateway
-// restart (disk cache restore), both restart, then a soak with two bots.
-async function scenarioWan(ctx) {
-  const a = `${ctx.prefix}a`, b = `${ctx.prefix}b`;
-  const q = 4000;
-  const soakMin = Number(args['soak-min'] ?? 30);
-  const join = async (names, t0) => {
-    const r = await bot('connect', { names, port: ctx.port, vd: 8, timeoutMs: 120000 }, 180000);
-    for (const c of r) if (!c.ok) throw new Error(`${c.name}: ${c.err}`);
-    const ch = await bot('chunks', { names, since: t0, quietMs: q, timeoutMs: 400000 }, 450000);
-    return { login: r, chunks: ch };
-  };
-  const quitAll = (names) => bot('quit', { names });
-  await step(ctx, 'W1_first_join', async (t0) => { const r = await join([a], t0); await tp(a, spots.spawn); await bot('chunks', { names: [a], since: Date.now(), quietMs: q, timeoutMs: 400000 }, 450000); return r; });
-  await step(ctx, 'W2_relogin', async (t0) => { await quitAll([a]); return join([a], t0); });
-  await step(ctx, 'W3_second_bot', async (t0) => { const r = await join([b], t0); await tp(b, spots.spawn); const chat = await bot('chat', { name: a, n: 10, intervalMs: 1000, timeoutMs: 20000 }, 60000); return { ...r, chat }; });
-  await step(ctx, 'W4_link_loss_and_relogin', async (t0) => {
-    await stopProc(WAN.tunnel, 1); // SIGTERM: the SSH connection (both forwards) drops at once
-    WAN.tunnel = null;
-    await sleep(8000);
-    const ev = await bot('events', {}).catch(() => null);
-    await quitAll([a, b]);
-    const down = Date.now() - t0;
-    await startWanTunnel();
-    const t1 = Date.now();
-    const r = await join([a, b], t1);
-    return { downMs: down, events: ev, ...r };
-  });
-  await quitAll([a, b]);
-  await restartFCN(['gateway'], ctx.dir);
-  await step(ctx, 'W5_relogin_after_gateway_restart', (t0) => join([a], t0));
-  await quitAll([a]);
-  await restartFCN(['gateway', 'origin'], ctx.dir);
-  await step(ctx, 'W6_relogin_after_both_restart', (t0) => join([a, b], t0));
-  await step(ctx, `W7_soak_${soakMin}min`, async () => {
-    const end = Date.now() + soakMin * 60000;
-    const rounds = [];
-    let i = 0;
-    while (Date.now() < end) {
-      checkStop();
-      const who = i++ % 2 ? b : a;
-      const t = Date.now();
-      const [chat] = await Promise.all([bot('chat', { name: who, n: 5, intervalMs: 1000, timeoutMs: 15000 }, 60000), bot('walk', { name: who === a ? b : a, ms: 15000 }, 60000)]);
-      const perf = await tpsMspt();
-      const c = await bot('counters').catch(() => null);
-      const ended = c ? Object.entries(c).filter(([, v]) => v?.ended).map(([k]) => k) : [];
-      rounds.push({ t, chatMed: chat?.rtts?.length ? chat.rtts.slice().sort((x, y) => x - y)[chat.rtts.length >> 1] : null, chatTimeouts: chat?.timeouts ?? null, tps: perf?.tps1m ?? null, ended });
-      if (ended.length) throw new Error(`bot disconnected during the soak: ${ended.join(',')}`);
-      await sleep(Math.max(0, 60000 - (Date.now() - t)));
-    }
-    return { rounds };
-  });
-  await quitAll([a, b]);
-}
-// Rollback rehearsal: FCN-S stopped, Velocity's backend pointed straight at
-// Paper (the Raw path), a player logs in and chats.
-async function scenarioRawFallback(ctx) {
-  const a = `${ctx.prefix}a`;
-  await step(ctx, 'R1_login_via_raw', async (t0) => {
-    const r = await bot('connect', { names: [a], port: ctx.port, vd: 8, timeoutMs: 120000 }, 180000);
-    if (!r[0].ok) throw new Error(r[0].err);
-    const ch = await bot('chunks', { names: [a], since: t0, quietMs: 4000, timeoutMs: 400000 }, 450000);
-    const chat = await bot('chat', { name: a, n: 5, intervalMs: 1000, timeoutMs: 15000 }, 60000);
-    return { login: r, chunks: ch, chat };
-  });
-  await bot('quit', { names: [a] });
-}
-async function planWan() {
-  const prev = setPaperVelocity(true, velocitySecret());
-  try {
-    await wanSetup();
-    await startPaper();
-    await warm();
-    const ctx = await withRun('vfcnswan', RATES[0], 'wan vfcnswan', scenarioWan);
-    saveRun(ctx, 'wan', 1);
-    if (ctx.safetyStop) throw new SafetyStop(ctx.safetyStop);
-    const fb = await withRun('vraw', RATES[0], 'wan raw fallback', scenarioRawFallback);
-    saveRun(fb, 'wan-fallback', 1);
-  } finally {
-    await stopPaper();
-    restorePaperVelocity(prev);
-    await wanTeardown().catch((e) => { WAN.teardown = { error: String(e.message) }; log(`VPS teardown failed: ${e.message}`); });
-    fs.mkdirSync(OUT_DIR, { recursive: true });
-    fs.writeFileSync(path.join(OUT_DIR, 'vps.json'), JSON.stringify({ binarySha256: WAN.binarySha256, limits: WAN.limits, teardown: WAN.teardown, samples: WAN.samples }, null, 1));
-  }
-}
-
 // ---------- main ----------
 async function main() {
   const free = disk.freeGiB(ROOT);
@@ -1666,8 +1440,6 @@ async function main() {
         await planVelCrypt();
       } else if (PLAN === 'vellight') {
         await planVelLight();
-      } else if (PLAN === 'wan') {
-        await planWan();
       } else if (PLAN === 'fcnsbase') {
         await planFcnsBase(MODE_LIST, REPS);
       } else if (PLAN === 'wan') {
