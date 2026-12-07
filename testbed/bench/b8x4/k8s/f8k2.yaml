@@ -16,7 +16,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: mc, namespace: f8k2-wan, labels: {app: mc}}
 spec:
-  nodeSelector: {kubernetes.io/hostname: k3sctl}
+  nodeSelector: {kubernetes.io/hostname: k3swork}
   automountServiceAccountToken: false
   enableServiceLinks: false
   terminationGracePeriodSeconds: 5
@@ -33,12 +33,12 @@ spec:
   - name: work
     emptyDir: {sizeLimit: 2Gi}
 ---
-# F9M3: Velocity (Java 25) and the bot clients run here, so the Mac only controls the test
+# F9M3: both pods run on k3swork (k3sctl denies every signal inside containers, so processes cannot be stopped there); Velocity (Java 25) and the bot clients run here, so the Mac only controls the test
 apiVersion: v1
 kind: Pod
 metadata: {name: cl, namespace: f8k2-wan, labels: {app: cl}}
 spec:
-  nodeSelector: {kubernetes.io/hostname: k3sctl}
+  nodeSelector: {kubernetes.io/hostname: k3swork}
   automountServiceAccountToken: false
   enableServiceLinks: false
   terminationGracePeriodSeconds: 5

@@ -73,7 +73,7 @@ const REMOTE = !!process.env.WAN_REMOTE;
 const RELAY_IP = process.env.WAN_RELAY_IP; // Mac LAN address the pod reaches the ssh forward on
 const kArgs = (...a) => ['--kubeconfig', K8S.kc, '--request-timeout=30s', '-n', K8S.ns, ...a];
 const kexec = (cmd, input) => execFileSync('kubectl', kArgs('exec', '-i', K8S.pod, '--', ...cmd), { input, encoding: 'utf8', timeout: 120000 });
-const kenv = () => ({ ...process.env, K8S_KUBECONFIG: K8S.kc, K8S_NS: K8S.ns, K8S_POD: K8S.pod });
+const kenv = () => ({ ...process.env, K8S_KUBECONFIG: K8S.kc, K8S_NS: K8S.ns, K8S_POD: K8S.pod, K8S_NODE: process.env.K8S_NODE ?? 'k3swork' });
 const sshArgs = () => ['-F', '/dev/null', '-i', WAN.key, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=15', WAN.host];
 const sshRun = (cmd, input) => execFileSync('ssh', [...sshArgs(), cmd], { input, encoding: 'utf8', timeout: 60000 });
 
@@ -675,15 +675,16 @@ async function withRun(modeKey, rate, label, fn) {
       });
       if (k8sRun) {
         ctx.pod = [];
-        podMon = spawn('sh', ['-c', 'while :; do echo "$(date +%s) $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n "$K8S_NS" top pod --no-headers 2>/dev/null | tr -s " " | tr "\n" ";") | $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s top node k3sctl --no-headers 2>/dev/null)"; sleep 10; done'], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
+        podMon = spawn('sh', ['-c', 'while :; do echo "$(date +%s) $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n "$K8S_NS" top pod --no-headers 2>/dev/null | tr -s " " | tr "\n" ";") | $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s top node "$K8S_NODE" --no-headers 2>/dev/null; echo "PROD $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n hexbox-mc-prod top pod hexbox-mc-0 --no-headers 2>/dev/null | tr -s " ")")"; sleep 10; done'], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
         lines(podMon.stdout, (l) => {
-          const m = /^(\d+) (.*) \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%/.exec(l);
+          const m = /^(\d+) (.*) \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%\s+PROD (?:\S+ (\d+)m (\d+)Mi)?/.exec(l);
           if (!m) return;
           const pods = {};
           for (const x of m[2].split(';')) { const q = /^\s*(\S+) (\d+)m (\d+)Mi/.exec(x); if (q) pods[q[1]] = { cpuM: Number(q[2]), memMi: Number(q[3]) }; }
           const [t, nc, ncp, nm, nmp] = [m[1], m[3], m[4], m[5], m[6]].map(Number);
-          ctx.pod.push({ t: t * 1000, pods, nodeCpuM: nc, nodeCpuPct: ncp, nodeMemMi: nm, nodeMemPct: nmp });
-          if (ncp > 85 || nmp > 70) safety.stopReason ??= `k3sctl load cpu ${ncp}% mem ${nmp}% above the limit`;
+          ctx.pod.push({ t: t * 1000, prodCpuM: m[7] ? Number(m[7]) : null, prodMemMi: m[8] ? Number(m[8]) : null, pods, nodeCpuM: nc, nodeCpuPct: ncp, nodeMemMi: nm, nodeMemPct: nmp });
+          if (ncp > 60 || nmp > 65) safety.stopReason ??= `k3s node load cpu ${ncp}% mem ${nmp}% above the limit (cpu 60, mem 65)`;
+          if (m[7] && Number(m[7]) > 1500) safety.stopReason ??= `production hexbox-mc-0 cpu ${m[7]}m above 1500m`;
         });
       }
       await sleep(1500);
