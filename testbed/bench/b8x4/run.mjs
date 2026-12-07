@@ -26,6 +26,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import * as disk from '../diskguard.mjs';
+import { Relay } from './wan-relay.mjs';
 
 const execFileP = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -66,11 +67,15 @@ const WAN = { host: process.env.WAN_HOST, key: process.env.WAN_KEY, rport: 17721
 // F8K2: Paper and the origin run in an isolated pod (WAN_K8S=1); the gateway on
 // the WAN host reaches the origin over the real WireGuard path (WAN_ORIGIN), the
 // raw baseline reaches Paper the same way (WAN_RAW) through a forwarder.
-const K8S = process.env.WAN_K8S ? { ns: process.env.K8S_NS ?? 'f8k2-wan', pod: process.env.K8S_POD ?? 'mc', kc: process.env.KUBECONFIG ?? path.join(os.homedir(), '.kube', 'config') } : null;
+// F2R8: WAN_CTL=1 runs this script inside the test cluster (no Mac, no ssh): it talks to the
+// WAN host only through the outbound connection of wan-agent.py (wan-relay.mjs).
+const CTL = !!process.env.WAN_CTL;
+let relay = null;
+const K8S = (process.env.WAN_K8S || CTL) ? { ns: process.env.K8S_NS ?? 'f8k2-wan', pod: process.env.K8S_POD ?? 'mc', kc: process.env.KUBECONFIG ?? (CTL ? '' : path.join(os.homedir(), '.kube', 'config')) } : null;
 // F9M3: Velocity and the bots also run in the test cluster (WAN_REMOTE=1); the Mac only
 // controls the test (ssh forward to the WAN host, kubectl, this script).
-const REMOTE = !!process.env.WAN_REMOTE;
-const RELAY_IP = process.env.WAN_RELAY_IP; // Mac LAN address the pod reaches the ssh forward on
+const REMOTE = !!(process.env.WAN_REMOTE || CTL);
+const RELAY_IP = CTL ? '127.0.0.1' : process.env.WAN_RELAY_IP; // Mac LAN address the pod reaches the ssh forward on
 const kArgs = (...a) => ['--kubeconfig', K8S.kc, '--request-timeout=30s', '-n', K8S.ns, ...a];
 const kexec = (cmd, input) => execFileSync('kubectl', kArgs('exec', '-i', K8S.pod, '--', ...cmd), { input, encoding: 'utf8', timeout: 120000 });
 const kenv = () => ({ ...process.env, K8S_KUBECONFIG: K8S.kc, K8S_NS: K8S.ns, K8S_POD: K8S.pod, K8S_NODE: process.env.K8S_NODE ?? 'k3swork' });
@@ -84,7 +89,7 @@ const LIMITS = {
   maxWorldGiB: 2,
   maxSwapGrowMiB: 1024,
   minIdlePct: 10, idleSamples: 5, // 5 x ~2 s below 10 % idle CPU
-  maxLoad1: 14,
+  maxLoad1: Number(process.env.WAN_MAXLOAD ?? 14),
   minTps: 15, tpsSamples: 3,
   paperHeap: '2G', paperCpus: 4, goProcs: 2,
 };
@@ -130,7 +135,21 @@ class SafetyStop extends Error {}
 function checkStop() {
   if (safety.stopReason) throw new SafetyStop(safety.stopReason);
 }
+let lastStat = null;
+function procStatIdle() {
+  const f = fs.readFileSync('/proc/stat', 'utf8').split('\n')[0].split(/\s+/).slice(1).map(Number);
+  return { idle: f[3] + (f[4] ?? 0), total: f.reduce((a, x) => a + x, 0) };
+}
+function meminfo() {
+  const o = {};
+  for (const l of fs.readFileSync('/proc/meminfo', 'utf8').split('\n')) { const m = /^(\w+):\s+(\d+) kB/.exec(l); if (m) o[m[1]] = Number(m[2]); }
+  return o;
+}
 async function sysSample() {
+  if (process.platform === 'linux') { // host-wide values (the pod sees the node's /proc)
+    const mi = meminfo();
+    return { t: Date.now(), freeGiB: disk.freeGiB(ROOT), pressure: null, swapUsedMiB: mi.SwapTotal != null ? (mi.SwapTotal - mi.SwapFree) / 1024 : null, load1: os.loadavg()[0], memAvailGiB: mi.MemAvailable / 2 ** 20 };
+  }
   const [pl, sw] = await Promise.all([
     execFileP('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']).then((r) => Number(r.stdout.trim())).catch(() => null),
     execFileP('sysctl', ['-n', 'vm.swapusage']).then((r) => r.stdout).catch(() => ''),
@@ -139,6 +158,12 @@ async function sysSample() {
   return { t: Date.now(), freeGiB: disk.freeGiB(ROOT), pressure: pl, swapUsedMiB: used ? Number(used[1]) : null, load1: os.loadavg()[0] };
 }
 async function cpuIdle() {
+  if (process.platform === 'linux') {
+    const a = procStatIdle();
+    await sleep(1000);
+    const b = procStatIdle();
+    return b.total > a.total ? (100 * (b.idle - a.idle)) / (b.total - a.total) : null;
+  }
   // second sample of top is the one measured over the interval
   const { stdout } = await execFileP('top', ['-l', '2', '-n', '0', '-s', '1']).catch(() => ({ stdout: '' }));
   const m = [...stdout.matchAll(/CPU usage: ([\d.]+)% user, ([\d.]+)% sys, ([\d.]+)% idle/g)];
@@ -164,6 +189,7 @@ function startMonitor() {
       if (s.pressure !== null && s.pressure >= (REMOTE ? 4 : 2)) { safety.pressureHigh = (safety.pressureHigh ?? 0) + 1; if (safety.pressureHigh >= 3) stop(`memory pressure warning for ${safety.pressureHigh} samples`); } else safety.pressureHigh = 0;
       if (s.swapUsedMiB !== null && b.swapUsedMiB !== null && s.swapUsedMiB - b.swapUsedMiB > LIMITS.maxSwapGrowMiB) stop(`swap grew ${(s.swapUsedMiB - b.swapUsedMiB).toFixed(0)} MiB`);
       if (s.idle !== null && s.idle < LIMITS.minIdlePct) { safety.idleLow++; if (safety.idleLow >= LIMITS.idleSamples) stop(`CPU idle below ${LIMITS.minIdlePct}% for ${safety.idleLow} samples`); } else safety.idleLow = 0;
+      if (s.memAvailGiB != null && s.memAvailGiB < Number(process.env.WAN_MINMEM_GIB ?? 4)) stop(`host MemAvailable ${s.memAvailGiB.toFixed(1)} GiB below ${process.env.WAN_MINMEM_GIB ?? 4} GiB`);
       if (s.load1 > LIMITS.maxLoad1) stop(`load average ${s.load1.toFixed(1)} > ${LIMITS.maxLoad1}`);
       const worldGiB = dirGiB(path.join(SERVER_DIR, WORLD));
       if (worldGiB > LIMITS.maxWorldGiB) stop(`test world grew to ${worldGiB.toFixed(2)} GiB`);
@@ -317,13 +343,19 @@ const fcn = { gateway: null, origin: null, out: { gateway: [], origin: [] } };
 let fcnPrefix = 'fcn'; // 'fcns' while an FCN-S run is active
 let wanRun = false;
 let k8sRun = false;
+let ctlPending = null;
 function startFCNS(dir) {
   fcnPrefix = 'fcns';
   const key = path.join(dir, 'fcns.key');
   fs.writeFileSync(key, crypto.randomBytes(24).toString('hex'), { mode: 0o600 });
   let gwCfg = `gateway:\n  listen: "127.0.0.1:${PORTS.gateway}"\n  origin_addr: "127.0.0.1:${PORTS.shaperTunnel}"\n  auth_key_file: "${key}"\n` +
     `cache:\n  dir: "${path.join(dir, 'fcns-cache')}"\n  max_bytes: 512MiB\n  min_free_bytes: 5GiB\n  segment_bytes: 64MiB\n  ram_cache_bytes: 8MiB\n`;
-  if (wanRun) {
+  if (wanRun && CTL) {
+    const rd = `${relay.home}/fcns-wan`;
+    gwCfg = `gateway:\n  listen: "127.0.0.1:${PORTS.gateway}"\n  origin_addr: "${process.env.WAN_ORIGIN}"\n  auth_key_file: "${rd}/key"\n` +
+      `cache:\n  dir: "${rd}/cache"\n  max_bytes: 512MiB\n  min_free_bytes: 5GiB\n  segment_bytes: 64MiB\n  ram_cache_bytes: 8MiB\n`;
+    ctlPending = { key: fs.readFileSync(key, 'utf8'), cfg: gwCfg };
+  } else if (wanRun) {
     // the gateway's files live in ~/fcns-wan on the remote host (created by us)
     WAN.home ??= sshRun('echo $HOME').trim();
     const rd = `${WAN.home}/fcns-wan`;
@@ -342,7 +374,7 @@ function startFCNS(dir) {
   const orCfg = `origin:\n  listen: "127.0.0.1:${PORTS.origin}"\n  target_addr: "127.0.0.1:${PORTS.paper}"\n  auth_key_file: "${key}"\n  known_file: "${path.join(dir, 'known.fcsk')}"\n`;
   fs.writeFileSync(path.join(dir, 'gateway.yaml'), gwCfg);
   fs.writeFileSync(path.join(dir, 'origin.yaml'), orCfg0 ?? orCfg);
-  for (const role of ['origin', 'gateway']) spawnFCN(role, dir);
+  for (const role of CTL ? ['origin'] : ['origin', 'gateway']) spawnFCN(role, dir);
   return { gwCfg: gwCfg.replace(/auth_key_file: .*/, 'auth_key_file: <key>'), orCfg: orCfg0 ?? orCfg };
 }
 function startFCN(modeKey, dir) {
@@ -358,6 +390,13 @@ function startFCN(modeKey, dir) {
   return { gwCfg, orCfg };
 }
 function spawnFCN(role, dir) {
+  if (CTL && role === 'gateway') {
+    const p = own('gateway', relay.gatewayProc(), [PORTS.gateway], 'fcns-gateway on the WAN host (via wan-agent)');
+    fcn.gateway = p;
+    fcn.out.gateway = [];
+    lines(p.stderr, (l) => { fcn.out.gateway.push(l); if (fcn.out.gateway.length > 5000) fcn.out.gateway.splice(0, 1000); });
+    return;
+  }
   const env = { ...process.env, GOMAXPROCS: String(LIMITS.goProcs), GOMEMLIMIT: '512MiB' };
   {
     const bin = wanRun && role === 'gateway' ? path.join(HERE, 'wan-gateway.sh') : k8sRun && role === 'origin' ? path.join(HERE, 'wan-origin.sh') : path.join(ROOT, 'bin', `${fcnPrefix}-${role}`);
@@ -420,7 +459,7 @@ function velocitySecret() {
   return velSecret;
 }
 function velocityToml(port, backend, onlineMode) {
-  const tpl = execFileSyncText('unzip', ['-p', VEL_JAR, 'default-velocity.toml']);
+  const tpl = process.env.VEL_TOML_TEMPLATE ? fs.readFileSync(process.env.VEL_TOML_TEMPLATE, 'utf8') : execFileSyncText('unzip', ['-p', VEL_JAR, 'default-velocity.toml']);
   let t = tpl
     .replace(/^bind = .*$/m, `bind = "127.0.0.1:${port}"`)
     .replace(/^online-mode = .*$/m, `online-mode = ${onlineMode}`)
@@ -518,7 +557,7 @@ const pending = new Map();
 let rpcId = 0;
 async function startBots() {
   const cmd = ['-n', '10', process.execPath, '--max-old-space-size=1536', path.join(HERE, 'bots.mjs')];
-  if (REMOTE) botsProc = own('bots', spawn('kubectl', kArgs('exec', '-i', '-c', 'bots', 'cl', '--', 'sh', '-c', 'cd /work/bots && exec node --max-old-space-size=1536 /work/bots/bots.mjs'), { stdio: ['pipe', 'pipe', 'inherit'] }), [], 'kubectl exec (bots in test pod)');
+  if (REMOTE && !CTL) botsProc = own('bots', spawn('kubectl', kArgs('exec', '-i', '-c', 'bots', 'cl', '--', 'sh', '-c', 'cd /work/bots && exec node --max-old-space-size=1536 /work/bots/bots.mjs'), { stdio: ['pipe', 'pipe', 'inherit'] }), [], 'kubectl exec (bots in test pod)');
   else
   botsProc = own('bots', spawn('nice', cmd, { cwd: TESTBED, stdio: ['pipe', 'pipe', 'inherit'] }), [], `nice ${cmd.join(' ')}`);
   let ready;
@@ -579,6 +618,7 @@ async function snapshot(ctx) {
   if (ctx.k8s) {
     const sum = (t) => (t ? Object.entries(t).filter(([k]) => k.startsWith('Wire') && k !== 'WireIn' && k !== 'WireOut').reduce((a, [, v]) => a + v, 0) : 0);
     if (ctx.fcn) sh = { down: go?.tunnel?.WireOut ?? sum(go?.tunnel), up: sum(gg?.tunnel) };
+    else if (CTL) sh = { down: relay.count.toClient, up: relay.count.fromClient };
     else { try { sh = JSON.parse(sshRun('cat "$HOME/fcns-wan/raw.count"')); } catch { sh = { down: 0, up: 0 }; } }
   }
   await sleep(1100); // let the CPU sampler catch up
@@ -629,6 +669,21 @@ async function step(ctx, name, fn) {
 }
 
 // ---------- run setup ----------
+function startPodMon(ctx) {
+  ctx.pod = [];
+  const mon = spawn(path.join(HERE, 'wan-podmon.sh'), [], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  lines(mon.stdout, (l) => {
+    const m = /^(\d+) (.*) \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%\s+PROD (?:\S+ (\d+)m (\d+)Mi)?/.exec(l);
+    if (!m) return;
+    const pods = {};
+    for (const x of m[2].split(';')) { const q = /^\s*(\S+) (\d+)m (\d+)Mi/.exec(x); if (q) pods[q[1]] = { cpuM: Number(q[2]), memMi: Number(q[3]) }; }
+    const [t, nc, ncp, nm, nmp] = [m[1], m[3], m[4], m[5], m[6]].map(Number);
+    ctx.pod.push({ t: t * 1000, prodCpuM: m[7] ? Number(m[7]) : null, prodMemMi: m[8] ? Number(m[8]) : null, pods, nodeCpuM: nc, nodeCpuPct: ncp, nodeMemMi: nm, nodeMemPct: nmp });
+    if (ncp > 60 || nmp > 65) safety.stopReason ??= `k3s node load cpu ${ncp}% mem ${nmp}% above the limit (cpu 60, mem 65)`;
+    if (m[7] && Number(m[7]) > 1500) safety.stopReason ??= `production hexbox-mc-0 cpu ${m[7]}m above 1500m`;
+  });
+  return mon;
+}
 let runSeq = 0;
 async function withRun(modeKey, rate, label, fn) {
   checkStop();
@@ -647,8 +702,27 @@ async function withRun(modeKey, rate, label, fn) {
   let tunnel = null;
   let vpsMon = null;
   let podMon = null;
+  let vpsTimer = null;
   try {
-    if (wanRun) {
+    if (wanRun && CTL) {
+      await relay.waitAgent();
+      relay.target = isFcn ? 'gw' : 'raw';
+      ctx.vps = [];
+      vpsTimer = setInterval(async () => {
+        try {
+          const { stat } = await relay.call({ op: 'stat' }, 10000);
+          ctx.vps.push({ t: stat.t * 1000, memAvailKiB: stat.memAvailKiB, load1: stat.load1, wg0RxBytes: stat.wg0RxBytes, wg0TxBytes: stat.wg0TxBytes, gwRssKiB: stat.gwRssKiB ?? null, gwCpu: stat.gwCpu ?? null, diskFreeGiB: stat.diskFreeGiB, cacheMiB: stat.cacheMiB });
+          if (stat.load1 > 3) safety.stopReason ??= `VPS load ${stat.load1} > 3`;
+          if (stat.memAvailKiB < 120000) safety.stopReason ??= `VPS MemAvailable ${stat.memAvailKiB} KiB < 120000`;
+          if (stat.diskFreeGiB < 5) safety.stopReason ??= `VPS free disk ${stat.diskFreeGiB} GiB < 5`;
+        } catch (e) { if (++ctx.vpsFail >= 3) safety.stopReason ??= `VPS monitoring failed 3 times (${e.message})`; }
+      }, 5000);
+      ctx.vpsFail = 0;
+      podMon = startPodMon(ctx);
+      await sleep(12000);
+      if (!ctx.vps.length || !ctx.pod.length) safety.stopReason ??= `monitoring data missing (vps ${ctx.vps.length}, pod ${ctx.pod.length}): no long test without it`;
+      checkStop();
+    } else if (wanRun) {
       if (!WAN.host || !WAN.key) throw new Error('WAN_HOST and WAN_KEY are required');
       sshRun('mkdir -p "$HOME/fcns-wan" && test -x "$HOME/fcns-wan/fcns-gateway"');
       // loopback-only forwards: players' side -> remote gateway (or raw path),
@@ -673,25 +747,18 @@ async function withRun(modeKey, rate, label, fn) {
         if (Number(load) > 3) safety.stopReason ??= `VPS load ${load} > 3`;
         if (Number(mem) < 120000) safety.stopReason ??= `VPS MemAvailable ${mem} KiB < 120000`;
       });
-      if (k8sRun) {
-        ctx.pod = [];
-        podMon = spawn(path.join(HERE, 'wan-podmon.sh'), [], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
-        lines(podMon.stdout, (l) => {
-          const m = /^(\d+) (.*) \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%\s+PROD (?:\S+ (\d+)m (\d+)Mi)?/.exec(l);
-          if (!m) return;
-          const pods = {};
-          for (const x of m[2].split(';')) { const q = /^\s*(\S+) (\d+)m (\d+)Mi/.exec(x); if (q) pods[q[1]] = { cpuM: Number(q[2]), memMi: Number(q[3]) }; }
-          const [t, nc, ncp, nm, nmp] = [m[1], m[3], m[4], m[5], m[6]].map(Number);
-          ctx.pod.push({ t: t * 1000, prodCpuM: m[7] ? Number(m[7]) : null, prodMemMi: m[8] ? Number(m[8]) : null, pods, nodeCpuM: nc, nodeCpuPct: ncp, nodeMemMi: nm, nodeMemPct: nmp });
-          if (ncp > 60 || nmp > 65) safety.stopReason ??= `k3s node load cpu ${ncp}% mem ${nmp}% above the limit (cpu 60, mem 65)`;
-          if (m[7] && Number(m[7]) > 1500) safety.stopReason ??= `production hexbox-mc-0 cpu ${m[7]}m above 1500m`;
-        });
-      }
+      if (k8sRun) podMon = startPodMon(ctx);
       await sleep(1500);
-      if (tunnel.exitCode !== null) throw new Error('ssh forward failed to start');
+      if (tunnel && tunnel.exitCode !== null) throw new Error('ssh forward failed to start');
     }
     if (isFcn) {
       cfgs = startFCN(modeKey, dir);
+      if (CTL) {
+        await relay.call({ op: 'wipe' });
+        await relay.call({ op: 'put', name: 'key', data: ctlPending.key });
+        await relay.call({ op: 'put', name: 'gateway.yaml', data: ctlPending.cfg });
+        spawnFCN('gateway', dir);
+      }
       if (!k8sRun) await startShaper(PORTS.shaperTunnel, PORTS.origin, rate);
       await waitLine(fcn.out.origin, `${fcnPrefix}-origin listening`, 10000);
       await waitLine(fcn.out.gateway, `${fcnPrefix}-gateway listening`, 15000);
@@ -721,6 +788,7 @@ async function withRun(modeKey, rate, label, fn) {
     if (viaVelocity) { ctx.velocityProblems = velocityProblems(); await stopVelocity(); }
     if (isFcn) { ctx.fcnProblems = fcnProblems(); await stopFCN(); }
     await stopShaper();
+    if (vpsTimer) clearInterval(vpsTimer);
     if (vpsMon) vpsMon.kill('SIGTERM');
     if (ctx.fwd) { ctx.fwd.stdin.end(); await stopProc(ctx.fwd, 3000); }
     if (podMon) podMon.kill('SIGTERM');
@@ -1398,13 +1466,20 @@ async function scenarioRollback(ctx) {
 }
 function remoteSetup() {
   const sh = (c, ctr) => execFileSync('sh', ['-c', c], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns }, timeout: 300000 });
-  sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -i -c bots cl -- sh -c 'cat > /work/bots/bots.mjs' < "${path.join(HERE, 'bots.mjs')}"`);
+  if (!CTL) sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -i -c bots cl -- sh -c 'cat > /work/bots/bots.mjs' < "${path.join(HERE, 'bots.mjs')}"`);
   let have = true;
   try { sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -c velocity cl -- test -s /work/velocity.jar`); } catch { have = false; }
   if (!have) sh(`kubectl --kubeconfig "$KC" --request-timeout=120s -n "$NS" exec -i -c velocity cl -- sh -c 'cat > /work/velocity.jar' < "${VEL_JAR}"`);
   log('remote bots and Velocity files are in place');
 }
 async function planWan(modes, reps) {
+  if (CTL) {
+    relay = new Relay({ psk: fs.readFileSync(process.env.WAN_AGENT_PSK, 'utf8').trim(), agentPort: 17712, playerPort: PORTS.gateway, log });
+    relay.on('hello', (m) => { relay.home = m.home; });
+    await relay.start();
+    await relay.waitAgent(120000);
+    await sleep(500);
+  }
   if (REMOTE) remoteSetup();
   const prev = setPaperVelocity(true, velocitySecret());
   try {
