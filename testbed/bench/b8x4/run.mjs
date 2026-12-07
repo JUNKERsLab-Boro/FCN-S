@@ -1398,7 +1398,9 @@ async function scenarioRollback(ctx) {
 function remoteSetup() {
   const sh = (c, ctr) => execFileSync('sh', ['-c', c], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns }, timeout: 300000 });
   sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -i -c bots cl -- sh -c 'cat > /work/bots/bots.mjs' < "${path.join(HERE, 'bots.mjs')}"`);
-  sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -i -c velocity cl -- sh -c 'test -s /work/velocity.jar || cat > /work/velocity.jar' < "${VEL_JAR}"`);
+  let have = true;
+  try { sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -c velocity cl -- test -s /work/velocity.jar`); } catch { have = false; }
+  if (!have) sh(`kubectl --kubeconfig "$KC" --request-timeout=120s -n "$NS" exec -i -c velocity cl -- sh -c 'cat > /work/velocity.jar' < "${VEL_JAR}"`);
   log('remote bots and Velocity files are in place');
 }
 async function planWan(modes, reps) {
