@@ -675,7 +675,7 @@ async function withRun(modeKey, rate, label, fn) {
       });
       if (k8sRun) {
         ctx.pod = [];
-        podMon = spawn('sh', ['-c', 'while :; do echo "$(date +%s) $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n "$K8S_NS" top pod --no-headers 2>/dev/null | tr -s " " | tr "\n" ";") | $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s top node "$K8S_NODE" --no-headers 2>/dev/null; echo "PROD $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n hexbox-mc-prod top pod hexbox-mc-0 --no-headers 2>/dev/null | tr -s " ")")"; sleep 10; done'], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
+        podMon = spawn(path.join(HERE, 'wan-podmon.sh'), [], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
         lines(podMon.stdout, (l) => {
           const m = /^(\d+) (.*) \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%\s+PROD (?:\S+ (\d+)m (\d+)Mi)?/.exec(l);
           if (!m) return;
