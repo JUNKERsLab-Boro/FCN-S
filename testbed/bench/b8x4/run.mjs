@@ -60,6 +60,7 @@ const MODES = {
   // ssh port forwards (loopback only on the remote side, no public port).
   vfcnswan: { velocity: true, fcns: true, wan: true },
   vrawwan: { velocity: true, wan: true },
+  vdirect: { velocity: true, direct: true }, // F9M3 warm-up: Velocity straight to Paper in the cluster
 };
 const WAN = { host: process.env.WAN_HOST, key: process.env.WAN_KEY, rport: 17721, home: null };
 // F8K2: Paper and the origin run in an isolated pod (WAN_K8S=1); the gateway on
@@ -445,7 +446,7 @@ async function startVelocity(port, backend, { onlineMode = false, secret = veloc
   const cmd = ['-n', '10', VEL_JAVA, '-Xms256M', '-Xmx512M', '-XX:ActiveProcessorCount=2', '-XX:+UseG1GC', '-jar', VEL_JAR];
   let proc;
   if (REMOTE) {
-    execFileSync('sh', ['-c', `kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- sh -c 'rm -rf /work/vel && mkdir -p /work/vel' && tar -C "$D" -cf - . | kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- tar -C /work/vel -xf -`], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns, D: dir }, timeout: 120000 });
+    execFileSync('sh', ['-c', `kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- sh -c 'rm -rf /work/vel && mkdir -p /work/vel' && tar -C "$D" --exclude ./lang --exclude ./logs -cf - . | kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- tar -C /work/vel -xf -`], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns, D: dir }, timeout: 120000 });
     proc = own('velocity', spawn('kubectl', kArgs('exec', '-i', '-c', 'velocity', 'cl', '--', 'sh', '-c', 'cd /work/vel && exec java -Xms256M -Xmx512M -XX:ActiveProcessorCount=2 -XX:+UseG1GC -jar /work/velocity.jar'), { stdio: ['pipe', 'pipe', 'pipe'] }), [port], `kubectl exec (Velocity in test pod, backend ${backend})`);
   } else
   proc = own('velocity', spawn('nice', cmd, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] }), [port], `nice ${cmd.join(' ')} (online-mode=${onlineMode}, backend ${backend})`);
@@ -695,12 +696,15 @@ async function withRun(modeKey, rate, label, fn) {
       await waitLine(fcn.out.gateway, `${fcnPrefix}-gateway listening`, 15000);
       ctx.port = PORTS.gateway;
     } else {
-      if (!k8sRun) await startShaper(PORTS.shaperRaw, PORTS.paper, rate);
-      ctx.port = wanRun ? PORTS.gateway : PORTS.shaperRaw;
+      if (m?.direct) ctx.port = PORTS.paper;
+      else {
+        if (!k8sRun) await startShaper(PORTS.shaperRaw, PORTS.paper, rate);
+        ctx.port = wanRun ? PORTS.gateway : PORTS.shaperRaw;
+      }
     }
     if (viaVelocity) {
       // players reach Velocity; Velocity's backend is the FCN gateway or the raw link
-      await startVelocity(PORTS.velocity, REMOTE ? `${RELAY_IP}:${ctx.port}` : ctx.port, { onlineMode: false });
+      await startVelocity(PORTS.velocity, REMOTE ? (m?.direct ? `paper.${K8S.ns}.svc.cluster.local:${PORTS.paper}` : `${RELAY_IP}:${ctx.port}`) : ctx.port, { onlineMode: false });
       ctx.backendPort = ctx.port;
       ctx.port = PORTS.velocity;
       ctx.velocity = true;
@@ -977,7 +981,7 @@ function platform(c) {
 
 async function warm() {
   // Discarded pass after each Paper start (JIT, OS file cache).
-  const ctx = await withRun(velocityEnabled ? 'vraw' : 'raw', 0, 'warm', async (c) => {
+  const ctx = await withRun(K8S && PLAN === 'wan' ? 'vdirect' : velocityEnabled ? 'vraw' : 'raw', 0, 'warm', async (c) => {
     const a = `${c.prefix}w`;
     await bot('connect', { names: [a], port: c.port, vd: 12 });
     for (const s of [spots.spawn, spots.area1, spots.area2, spots.areaB, spots.areaC]) {
