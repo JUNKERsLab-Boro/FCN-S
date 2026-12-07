@@ -10,7 +10,7 @@ fifo=$(mktemp -u "${TMPDIR:-/tmp}/fcns-origin-ctl.XXXXXX")
 mkfifo "$fifo"
 trap 'rm -f "$fifo"' EXIT
 exec 9<>"$fifo"
-kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=0 -n "$K8S_NS" exec -i "$K8S_POD" -- sh -c '/work/fcns-origin -c /work/origin.yaml & p=$!; while read c; do case $c in usr1) kill -USR1 $p;; term) kill -TERM $p; wait $p; exit 0;; esac; done; kill -TERM $p; wait $p' <&9 &
+kubectl ${K8S_KUBECONFIG:+--kubeconfig "$K8S_KUBECONFIG"} ${K8S_KUBECONFIG:+--request-timeout=0} -n "$K8S_NS" exec -i "$K8S_POD" -- sh -c '/work/fcns-origin -c /work/origin.yaml & p=$!; while read c; do case $c in usr1) kill -USR1 $p;; term) kill -TERM $p; wait $p; exit 0;; esac; done; kill -TERM $p; wait $p' <&9 &
 c=$!
 trap 'echo usr1 >&9' USR1
 trap 'echo term >&9' TERM INT

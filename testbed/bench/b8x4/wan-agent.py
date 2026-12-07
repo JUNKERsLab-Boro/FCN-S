@@ -42,12 +42,26 @@ def line(sock_file):
     return s.rstrip(b"\n")
 
 
-def handshake(s, f, role, ident=b""):
+def raw_line(s):
+    """read one line without read-ahead: the relay may send data right after its answer"""
+    out = b""
+    while True:
+        c = s.recv(1)
+        if not c:
+            raise EOFError
+        if c == b"\n":
+            return out
+        out += c
+        if len(out) > 4096:
+            raise ValueError("handshake line too long")
+
+
+def handshake(s, role, ident=b""):
     """client side: the relay sends a nonce, we answer and send our own, it answers."""
-    n1 = line(f)
+    n1 = raw_line(s)
     n2 = os.urandom(16).hex().encode()
     s.sendall(b"HELLO " + role + b" " + ident + b" " + n2 + b" " + mac(b"agent", n1, role, ident, n2) + b"\n")
-    ok = line(f)
+    ok = raw_line(s)
     if ok != b"OK " + mac(b"relay", n1, n2, role, ident):
         raise PermissionError("relay did not prove the key")
 
@@ -88,7 +102,7 @@ def do_open(conn_id, target):
         dest.settimeout(None)
         dest.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         back = connect()
-        handshake(back, back.makefile("rb"), b"data", str(conn_id).encode())
+        handshake(back, b"data", str(conn_id).encode())
         splice(back, dest)
     except Exception as e:  # the relay sees its side close
         sys.stderr.write(f"open {conn_id}: {e}\n")
@@ -164,8 +178,8 @@ def handle(req, emit):
 
 def session():
     s = connect()
+    handshake(s, b"ctl")
     f = s.makefile("rb")
-    handshake(s, f, b"ctl")
 
     def emit(obj):
         with send_lock:

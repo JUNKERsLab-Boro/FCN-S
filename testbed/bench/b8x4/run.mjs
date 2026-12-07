@@ -76,7 +76,7 @@ const K8S = (process.env.WAN_K8S || CTL) ? { ns: process.env.K8S_NS ?? 'f8k2-wan
 // controls the test (ssh forward to the WAN host, kubectl, this script).
 const REMOTE = !!(process.env.WAN_REMOTE || CTL);
 const RELAY_IP = CTL ? '127.0.0.1' : process.env.WAN_RELAY_IP; // Mac LAN address the pod reaches the ssh forward on
-const kArgs = (...a) => ['--kubeconfig', K8S.kc, '--request-timeout=30s', '-n', K8S.ns, ...a];
+const kArgs = (...a) => [...(K8S.kc ? ['--kubeconfig', K8S.kc] : []), ...(K8S.kc ? ['--request-timeout=30s'] : []), '-n', K8S.ns, ...a];
 const kexec = (cmd, input) => execFileSync('kubectl', kArgs('exec', '-i', K8S.pod, '--', ...cmd), { input, encoding: 'utf8', timeout: 120000 });
 const kenv = () => ({ ...process.env, K8S_KUBECONFIG: K8S.kc, K8S_NS: K8S.ns, K8S_POD: K8S.pod, K8S_NODE: process.env.K8S_NODE ?? 'k3swork' });
 const sshArgs = () => ['-F', '/dev/null', '-i', WAN.key, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=15', WAN.host];
@@ -309,9 +309,9 @@ async function startPaper() {
 // copy the server directory (symlinks followed) and the origin binary into the pod
 function podSync() {
   log('syncing server files into the test pod');
-  execFileSync('sh', ['-c', `tar -C "$SRC" -hcf - --exclude ./logs . | kubectl --kubeconfig "$KC" --request-timeout=120s -n "$NS" exec -i "$POD" -- sh -c 'rm -rf /work/server && mkdir -p /work/server && tar -C /work/server -xf -'`], { env: { ...process.env, SRC: SERVER_DIR, KC: K8S.kc, NS: K8S.ns, POD: K8S.pod }, timeout: 300000 });
+  execFileSync('sh', ['-c', `tar -C "$SRC" -hcf - --exclude ./logs . | kubectl $KCF $KRT -n "$NS" exec -i "$POD" -- sh -c 'rm -rf /work/server && mkdir -p /work/server && tar -C /work/server -xf -'`], { env: { ...process.env, SRC: SERVER_DIR, KC: K8S.kc, KCF: K8S.kc ? `--kubeconfig=${K8S.kc}` : '', KRT: K8S.kc ? '--request-timeout=120s' : '', NS: K8S.ns, POD: K8S.pod }, timeout: 300000 });
   kexec(['sh', '-c', "sed -i 's/^server-ip=.*/server-ip=/' /work/server/server.properties"]);
-  execFileSync('sh', ['-c', `kubectl --kubeconfig "$KC" -n "$NS" exec -i "$POD" -- sh -c 'cat > /work/fcns-origin.new && chmod 755 /work/fcns-origin.new && mv /work/fcns-origin.new /work/fcns-origin' < "$BIN"`], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns, POD: K8S.pod, BIN: path.join(ROOT, '.tmp', 'wan', 'fcns-origin') }, timeout: 120000 });
+  execFileSync('sh', ['-c', `kubectl $KCF -n "$NS" exec -i "$POD" -- sh -c 'cat > /work/fcns-origin.new && chmod 755 /work/fcns-origin.new && mv /work/fcns-origin.new /work/fcns-origin' < "$BIN"`], { env: { ...process.env, KC: K8S.kc, KCF: K8S.kc ? `--kubeconfig=${K8S.kc}` : '', KRT: K8S.kc ? '--request-timeout=120s' : '', NS: K8S.ns, POD: K8S.pod, BIN: path.join(ROOT, '.tmp', 'wan', 'fcns-origin') }, timeout: 120000 });
 }
 async function stopPaper() {
   if (!paper || paper.exitCode !== null) return;
@@ -485,7 +485,7 @@ async function startVelocity(port, backend, { onlineMode = false, secret = veloc
   const cmd = ['-n', '10', VEL_JAVA, '-Xms256M', '-Xmx512M', '-XX:ActiveProcessorCount=2', '-XX:+UseG1GC', '-jar', VEL_JAR];
   let proc;
   if (REMOTE) {
-    execFileSync('sh', ['-c', `kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- sh -c 'rm -rf /work/vel && mkdir -p /work/vel' && tar -C "$D" --exclude ./lang --exclude ./logs -cf - . | kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- tar -C /work/vel -xf -`], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns, D: dir }, timeout: 120000 });
+    execFileSync('sh', ['-c', `kubectl $KCF $KRT -n "$NS" exec -i -c velocity cl -- sh -c 'rm -rf /work/vel && mkdir -p /work/vel' && tar -C "$D" --exclude ./lang --exclude ./logs -cf - . | kubectl $KCF $KRT -n "$NS" exec -i -c velocity cl -- tar -C /work/vel -xf -`], { env: { ...process.env, KC: K8S.kc, KCF: K8S.kc ? `--kubeconfig=${K8S.kc}` : '', KRT: K8S.kc ? '--request-timeout=120s' : '', NS: K8S.ns, D: dir }, timeout: 120000 });
     proc = own('velocity', spawn('kubectl', kArgs('exec', '-i', '-c', 'velocity', 'cl', '--', 'sh', '-c', 'cd /work/vel && exec java -Xms256M -Xmx512M -XX:ActiveProcessorCount=2 -XX:+UseG1GC -jar /work/velocity.jar'), { stdio: ['pipe', 'pipe', 'pipe'] }), [port], `kubectl exec (Velocity in test pod, backend ${backend})`);
   } else
   proc = own('velocity', spawn('nice', cmd, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] }), [port], `nice ${cmd.join(' ')} (online-mode=${onlineMode}, backend ${backend})`);
@@ -1451,25 +1451,40 @@ async function scenarioWanSoak(ctx) {
 }
 async function scenarioRollback(ctx) {
   // roll back in the test environment: Velocity's backend goes from the FCN-S
-  // gateway to the raw path (Paper directly), as in the production rollback
+  // gateway to the raw path (Paper directly), as in the production rollback.
+  // Before the switch one player plays through the gateway; after it, a new
+  // player must log in, receive the world, and chat.
   const a = `${ctx.prefix}r`;
+  const before = `${ctx.prefix}q`;
+  await step(ctx, 'R0_before_rollback_via_fcns', async (t0) => {
+    const [c] = await bot('connect', { names: [before], port: ctx.port, vd: 8, timeoutMs: 120000 });
+    if (!c.ok) throw new Error(c.err);
+    await tp(before, spots.area1);
+    const ch = await bot('chunks', { names: [before], since: t0, quietMs: QUIET(ctx.rate), timeoutMs: 400000 }, 450000);
+    const chat = await bot('chat', { name: before, n: 5, intervalMs: 500, timeoutMs: 20000 }, 60000);
+    await bot('quit', { names: [before] });
+    return { login: c, chunks: ch[0], chat };
+  });
   await step(ctx, 'R1_rollback_to_raw', async (t0) => {
     await stopVelocity();
     await startVelocity(PORTS.velocity, REMOTE ? `paper.${K8S.ns}.svc.cluster.local:${PORTS.paper}` : PORTS.paper, { onlineMode: false });
     const [c] = await bot('connect', { names: [a], port: PORTS.velocity, vd: 8, timeoutMs: 120000 });
     if (!c.ok) throw new Error(c.err);
-    const ch = await bot('chunks', { names: [a], since: t0, quietMs: QUIET(ctx.rate), timeoutMs: 400000 }, 450000);
+    await tp(a, spots.spawn);
+    const t1 = Date.now();
+    await tp(a, spots.area1);
+    const ch = await bot('chunks', { names: [a], since: t1, quietMs: QUIET(ctx.rate), timeoutMs: 400000 }, 450000);
     const chat = await bot('chat', { name: a, n: 5, intervalMs: 500, timeoutMs: 20000 }, 60000);
     await bot('quit', { names: [a] });
-    return { login: c, chunks: ch[0], chat };
+    return { login: c, chunks: ch[0], chat, viaFcns: false };
   });
 }
 function remoteSetup() {
-  const sh = (c, ctr) => execFileSync('sh', ['-c', c], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns }, timeout: 300000 });
-  if (!CTL) sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -i -c bots cl -- sh -c 'cat > /work/bots/bots.mjs' < "${path.join(HERE, 'bots.mjs')}"`);
+  const sh = (c, ctr) => execFileSync('sh', ['-c', c], { env: { ...process.env, KC: K8S.kc, KCF: K8S.kc ? `--kubeconfig=${K8S.kc}` : '', KRT: K8S.kc ? '--request-timeout=120s' : '', NS: K8S.ns }, timeout: 300000 });
+  if (!CTL) sh(`kubectl $KCF -n "$NS" exec -i -c bots cl -- sh -c 'cat > /work/bots/bots.mjs' < "${path.join(HERE, 'bots.mjs')}"`);
   let have = true;
-  try { sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -c velocity cl -- test -s /work/velocity.jar`); } catch { have = false; }
-  if (!have) sh(`kubectl --kubeconfig "$KC" --request-timeout=120s -n "$NS" exec -i -c velocity cl -- sh -c 'cat > /work/velocity.jar' < "${VEL_JAR}"`);
+  try { sh(`kubectl $KCF -n "$NS" exec -c velocity cl -- test -s /work/velocity.jar`); } catch { have = false; }
+  if (!have) sh(`kubectl $KCF $KRT -n "$NS" exec -i -c velocity cl -- sh -c 'cat > /work/velocity.jar' < "${VEL_JAR}"`);
   log('remote bots and Velocity files are in place');
 }
 async function planWan(modes, reps) {
@@ -1485,14 +1500,17 @@ async function planWan(modes, reps) {
   try {
     await startPaper();
     await warm();
-    for (let rep = 1; rep <= reps; rep++) {
+    for (let rep = 1; rep <= (args['rollback-only'] ? 0 : reps); rep++) {
       for (const m of modes) {
         const ctx = await withRun(m, 0, `wan rep${rep} ${m}`, scenarioFcnsBase);
         saveRun(ctx, 'wan', rep);
         if (ctx.safetyStop) throw new SafetyStop(ctx.safetyStop);
       }
     }
-    if (!args['no-soak']) {
+    if (args['rollback-only']) {
+      const ctx = await withRun('vfcnswan', 0, 'wan rollback vfcnswan', scenarioRollback);
+      saveRun(ctx, 'wan-rollback', 1);
+    } else if (!args['no-soak']) {
       const ctx = await withRun('vfcnswan', 0, 'wan soak vfcnswan', async (c) => { await scenarioWanSoak(c); await scenarioRollback(c); });
       saveRun(ctx, 'wan-soak', 1);
     }
