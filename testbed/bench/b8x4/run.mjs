@@ -62,6 +62,13 @@ const MODES = {
   vrawwan: { velocity: true, wan: true },
 };
 const WAN = { host: process.env.WAN_HOST, key: process.env.WAN_KEY, rport: 17721, home: null };
+// F8K2: Paper and the origin run in an isolated pod (WAN_K8S=1); the gateway on
+// the WAN host reaches the origin over the real WireGuard path (WAN_ORIGIN), the
+// raw baseline reaches Paper the same way (WAN_RAW) through a forwarder.
+const K8S = process.env.WAN_K8S ? { ns: process.env.K8S_NS ?? 'f8k2-wan', pod: process.env.K8S_POD ?? 'mc', kc: process.env.KUBECONFIG ?? path.join(os.homedir(), '.kube', 'config') } : null;
+const kArgs = (...a) => ['--kubeconfig', K8S.kc, '--request-timeout=30s', '-n', K8S.ns, ...a];
+const kexec = (cmd, input) => execFileSync('kubectl', kArgs('exec', '-i', K8S.pod, '--', ...cmd), { input, encoding: 'utf8', timeout: 120000 });
+const kenv = () => ({ ...process.env, K8S_KUBECONFIG: K8S.kc, K8S_NS: K8S.ns, K8S_POD: K8S.pod });
 const sshArgs = () => ['-F', '/dev/null', '-i', WAN.key, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=15', WAN.host];
 const sshRun = (cmd, input) => execFileSync('ssh', [...sshArgs(), cmd], { input, encoding: 'utf8', timeout: 60000 });
 
@@ -254,6 +261,10 @@ async function startPaper() {
   paperOut.length = 0;
   const cmd = ['-n', '10', 'taskpolicy', '-d', 'utility', JAVA, `-Xms1G`, `-Xmx${LIMITS.paperHeap}`,
     `-XX:ActiveProcessorCount=${LIMITS.paperCpus}`, '-XX:+UseG1GC', '-jar', 'paper.jar', '--nogui'];
+  if (K8S && PLAN === 'wan') {
+    podSync();
+    paper = own('paper', spawn('kubectl', kArgs('exec', '-i', K8S.pod, '--', 'sh', '-c', 'cd /work/server && exec java -Xms1G -Xmx1536M -XX:ActiveProcessorCount=2 -XX:+UseG1GC -jar paper.jar --nogui'), { stdio: ['pipe', 'pipe', 'pipe'] }), [PORTS.paper], 'kubectl exec (Paper in test pod)');
+  } else
   paper = own('paper', spawn('nice', cmd, { cwd: SERVER_DIR, stdio: ['pipe', 'pipe', 'pipe'] }), [PORTS.paper], `nice ${cmd.join(' ')}`);
   lines(paper.stdout, (l) => { paperOut.push(l.replace(/\x1b\[[0-9;]*m/g, '')); if (paperOut.length > 20000) paperOut.splice(0, 5000); });
   lines(paper.stderr, (l) => paperOut.push(l));
@@ -263,6 +274,13 @@ async function startPaper() {
     'time set 6000', 'weather clear']) console_(c);
   await sleep(1000);
   log(`paper ready (pid ${paper.pid})`);
+}
+// copy the server directory (symlinks followed) and the origin binary into the pod
+function podSync() {
+  log('syncing server files into the test pod');
+  execFileSync('sh', ['-c', `tar -C "$SRC" -hcf - --exclude ./logs . | kubectl --kubeconfig "$KC" --request-timeout=120s -n "$NS" exec -i "$POD" -- sh -c 'rm -rf /work/server && mkdir -p /work/server && tar -C /work/server -xf -'`], { env: { ...process.env, SRC: SERVER_DIR, KC: K8S.kc, NS: K8S.ns, POD: K8S.pod }, timeout: 300000 });
+  kexec(['sh', '-c', "sed -i 's/^server-ip=.*/server-ip=/' /work/server/server.properties"]);
+  execFileSync('sh', ['-c', `kubectl --kubeconfig "$KC" -n "$NS" exec -i "$POD" -- sh -c 'cat > /work/fcns-origin.new && chmod 755 /work/fcns-origin.new && mv /work/fcns-origin.new /work/fcns-origin' < "$BIN"`], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns, POD: K8S.pod, BIN: path.join(ROOT, '.tmp', 'wan', 'fcns-origin') }, timeout: 120000 });
 }
 async function stopPaper() {
   if (!paper || paper.exitCode !== null) return;
@@ -293,6 +311,7 @@ async function tpsMspt() {
 const fcn = { gateway: null, origin: null, out: { gateway: [], origin: [] } };
 let fcnPrefix = 'fcn'; // 'fcns' while an FCN-S run is active
 let wanRun = false;
+let k8sRun = false;
 function startFCNS(dir) {
   fcnPrefix = 'fcns';
   const key = path.join(dir, 'fcns.key');
@@ -305,14 +324,21 @@ function startFCNS(dir) {
     const rd = `${WAN.home}/fcns-wan`;
     gwCfg = `gateway:\n  listen: "127.0.0.1:${PORTS.gateway}"\n  origin_addr: "127.0.0.1:${PORTS.shaperTunnel}"\n  auth_key_file: "${rd}/key"\n` +
       `cache:\n  dir: "${rd}/cache"\n  max_bytes: 512MiB\n  min_free_bytes: 5GiB\n  segment_bytes: 64MiB\n  ram_cache_bytes: 8MiB\n`;
+    if (k8sRun) gwCfg = gwCfg.replace(`127.0.0.1:${PORTS.shaperTunnel}`, process.env.WAN_ORIGIN);
     sshRun(`cd "$HOME/fcns-wan" && rm -rf cache key gateway.yaml && umask 077 && cat > key`, fs.readFileSync(key));
     sshRun(`cd "$HOME/fcns-wan" && cat > gateway.yaml`, gwCfg);
   }
+  let orCfg0 = null;
+  if (k8sRun) {
+    orCfg0 = `origin:\n  listen: "0.0.0.0:17710"\n  target_addr: "127.0.0.1:${PORTS.paper}"\n  auth_key_file: "/work/key"\n  known_file: "/work/known.fcsk"\n`;
+    kexec(['sh', '-c', 'rm -f /work/key /work/known.fcsk; umask 077; cat > /work/key'], fs.readFileSync(key));
+    kexec(['sh', '-c', 'cat > /work/origin.yaml'], orCfg0);
+  }
   const orCfg = `origin:\n  listen: "127.0.0.1:${PORTS.origin}"\n  target_addr: "127.0.0.1:${PORTS.paper}"\n  auth_key_file: "${key}"\n  known_file: "${path.join(dir, 'known.fcsk')}"\n`;
   fs.writeFileSync(path.join(dir, 'gateway.yaml'), gwCfg);
-  fs.writeFileSync(path.join(dir, 'origin.yaml'), orCfg);
+  fs.writeFileSync(path.join(dir, 'origin.yaml'), orCfg0 ?? orCfg);
   for (const role of ['origin', 'gateway']) spawnFCN(role, dir);
-  return { gwCfg, orCfg };
+  return { gwCfg: gwCfg.replace(/auth_key_file: .*/, 'auth_key_file: <key>'), orCfg: orCfg0 ?? orCfg };
 }
 function startFCN(modeKey, dir) {
   const m = MODES[modeKey];
@@ -329,9 +355,9 @@ function startFCN(modeKey, dir) {
 function spawnFCN(role, dir) {
   const env = { ...process.env, GOMAXPROCS: String(LIMITS.goProcs), GOMEMLIMIT: '512MiB' };
   {
-    const bin = wanRun && role === 'gateway' ? path.join(HERE, 'wan-gateway.sh') : path.join(ROOT, 'bin', `${fcnPrefix}-${role}`);
+    const bin = wanRun && role === 'gateway' ? path.join(HERE, 'wan-gateway.sh') : k8sRun && role === 'origin' ? path.join(HERE, 'wan-origin.sh') : path.join(ROOT, 'bin', `${fcnPrefix}-${role}`);
     const cfg = path.join(dir, `${role}.yaml`);
-    const p = own(role, spawn('nice', ['-n', '10', bin, '-c', cfg], { env: wanRun ? { ...env, WAN_HOST: WAN.host, WAN_KEY: WAN.key } : env, stdio: ['ignore', 'pipe', 'pipe'] }),
+    const p = own(role, spawn('nice', ['-n', '10', bin, '-c', cfg], { env: wanRun ? { ...env, WAN_HOST: WAN.host, WAN_KEY: WAN.key, ...(k8sRun ? kenv() : {}) } : env, stdio: ['ignore', 'pipe', 'pipe'] }),
       role === 'origin' ? [PORTS.origin] : [PORTS.gateway], `nice -n 10 ${bin} -c ${cfg}`);
     fcn[role] = p;
     fcn.out[role] = [];
@@ -531,12 +557,18 @@ function maxRss() {
   return out;
 }
 async function snapshot(ctx) {
-  const [sh, go, gg, bc] = await Promise.all([
-    shaperStats(),
+  const [sh0, go, gg, bc] = await Promise.all([
+    ctx.k8s ? null : shaperStats(),
     ctx.fcn ? fcnDump('origin') : null,
     ctx.fcn ? fcnDump('gateway') : null,
     bot('counters'),
   ]);
+  let sh = sh0;
+  if (ctx.k8s) {
+    const sum = (t) => (t ? Object.entries(t).filter(([k]) => k.startsWith('Wire') && k !== 'WireIn' && k !== 'WireOut').reduce((a, [, v]) => a + v, 0) : 0);
+    if (ctx.fcn) sh = { down: go?.tunnel?.WireOut ?? sum(go?.tunnel), up: sum(gg?.tunnel) };
+    else { try { sh = JSON.parse(sshRun('cat "$HOME/fcns-wan/raw.count"')); } catch { sh = { down: 0, up: 0 }; } }
+  }
   await sleep(1100); // let the CPU sampler catch up
   return { t: Date.now(), shaper: sh, origin: go, gateway: gg, bots: bc, cpu: cpuSnap(), freeGiB: disk.freeGiB(ROOT) };
 }
@@ -598,15 +630,24 @@ async function withRun(modeKey, rate, label, fn) {
   Object.defineProperty(ctx, 'dir', { value: dir, enumerable: false }); // not saved: a local path
   let cfgs = null;
   wanRun = !!m?.wan;
+  k8sRun = !!(K8S && wanRun);
+  ctx.k8s = k8sRun;
   let tunnel = null;
   let vpsMon = null;
+  let podMon = null;
   try {
     if (wanRun) {
       if (!WAN.host || !WAN.key) throw new Error('WAN_HOST and WAN_KEY are required');
       sshRun('mkdir -p "$HOME/fcns-wan" && test -x "$HOME/fcns-wan/fcns-gateway"');
       // loopback-only forwards: players' side -> remote gateway (or raw path),
       // remote -> home shaper (counts the bytes that cross the WAN)
-      const fw = isFcn
+      if (k8sRun && !isFcn) {
+        sshRun('cat > "$HOME/fcns-wan/fwd.py"', fs.readFileSync(path.join(HERE, 'wan-fwd.py')));
+        ctx.fwd = own('wan-fwd', spawn('ssh', [...sshArgs(), `python3 "$HOME/fcns-wan/fwd.py" ${WAN.rport} ${process.env.WAN_RAW.replace(':', ' ')}`], { stdio: ['pipe', 'ignore', 'inherit'] }), [], 'raw forwarder on the WAN host');
+      }
+      const fw = k8sRun
+        ? ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${isFcn ? PORTS.gateway : WAN.rport}`]
+        : isFcn
         ? ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${PORTS.gateway}`, '-R', `127.0.0.1:${PORTS.shaperTunnel}:127.0.0.1:${PORTS.shaperTunnel}`]
         : ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${WAN.rport}`, '-R', `127.0.0.1:${WAN.rport}:127.0.0.1:${PORTS.shaperRaw}`];
       tunnel = own('wan-tunnel', spawn('ssh', ['-N', '-o', 'ExitOnForwardFailure=yes', ...fw, ...sshArgs()], { stdio: ['ignore', 'ignore', 'pipe'] }), [PORTS.gateway], 'ssh -N (WAN forwards)');
@@ -620,17 +661,28 @@ async function withRun(modeKey, rate, label, fn) {
         if (Number(load) > 3) safety.stopReason ??= `VPS load ${load} > 3`;
         if (Number(mem) < 120000) safety.stopReason ??= `VPS MemAvailable ${mem} KiB < 120000`;
       });
+      if (k8sRun) {
+        ctx.pod = [];
+        podMon = spawn('sh', ['-c', 'while :; do echo "$(date +%s) $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n "$K8S_NS" top pod "$K8S_POD" --no-headers 2>/dev/null) | $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s top node k3sctl --no-headers 2>/dev/null)"; sleep 10; done'], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
+        lines(podMon.stdout, (l) => {
+          const m = /^(\d+) \S+\s+(\d+)m\s+(\d+)Mi \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%/.exec(l);
+          if (!m) return;
+          const [t, pc, pm, nc, ncp, nm, nmp] = m.slice(1).map(Number);
+          ctx.pod.push({ t: t * 1000, podCpuM: pc, podMemMi: pm, nodeCpuM: nc, nodeCpuPct: ncp, nodeMemMi: nm, nodeMemPct: nmp });
+          if (ncp > 85 || nmp > 70) safety.stopReason ??= `k3sctl load cpu ${ncp}% mem ${nmp}% above the limit`;
+        });
+      }
       await sleep(1500);
       if (tunnel.exitCode !== null) throw new Error('ssh forward failed to start');
     }
     if (isFcn) {
       cfgs = startFCN(modeKey, dir);
-      await startShaper(PORTS.shaperTunnel, PORTS.origin, rate);
+      if (!k8sRun) await startShaper(PORTS.shaperTunnel, PORTS.origin, rate);
       await waitLine(fcn.out.origin, `${fcnPrefix}-origin listening`, 10000);
       await waitLine(fcn.out.gateway, `${fcnPrefix}-gateway listening`, 15000);
       ctx.port = PORTS.gateway;
     } else {
-      await startShaper(PORTS.shaperRaw, PORTS.paper, rate);
+      if (!k8sRun) await startShaper(PORTS.shaperRaw, PORTS.paper, rate);
       ctx.port = wanRun ? PORTS.gateway : PORTS.shaperRaw;
     }
     if (viaVelocity) {
@@ -652,6 +704,8 @@ async function withRun(modeKey, rate, label, fn) {
     if (isFcn) { ctx.fcnProblems = fcnProblems(); await stopFCN(); }
     await stopShaper();
     if (vpsMon) vpsMon.kill('SIGTERM');
+    if (ctx.fwd) { ctx.fwd.stdin.end(); await stopProc(ctx.fwd, 3000); }
+    if (podMon) podMon.kill('SIGTERM');
     if (tunnel) await stopProc(tunnel, 3000);
     wanRun = false;
   }

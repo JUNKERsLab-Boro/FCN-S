@@ -1,0 +1,50 @@
+# F8K2: isolated test environment for the FCN-S WAN test. Own namespace,
+# no PVC, no secrets, no Ingress; deleted after the test (kubectl delete ns f8k2-wan).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: f8k2-wan
+  labels: {purpose: fcns-wan-test}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: cap, namespace: f8k2-wan}
+spec:
+  hard: {pods: "2", requests.cpu: "1", requests.memory: 2Gi, limits.cpu: "3", limits.memory: 4Gi, services.nodeports: "2"}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: mc, namespace: f8k2-wan, labels: {app: mc}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: k3sctl}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 5
+  containers:
+  - name: mc
+    image: itzg/minecraft-server:java21
+    imagePullPolicy: IfNotPresent
+    command: ["sleep", "infinity"]
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {cpu: "2", memory: 3Gi}
+    volumeMounts: [{name: work, mountPath: /work}]
+  volumes:
+  - name: work
+    emptyDir: {sizeLimit: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: origin, namespace: f8k2-wan}
+spec:
+  type: NodePort
+  selector: {app: mc}
+  ports: [{name: origin, port: 17710, targetPort: 17710, nodePort: 32710}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: paper, namespace: f8k2-wan}
+spec:
+  type: NodePort
+  selector: {app: mc}
+  ports: [{name: paper, port: 25610, targetPort: 25610, nodePort: 32711}]
