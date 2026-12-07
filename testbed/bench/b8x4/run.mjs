@@ -66,6 +66,10 @@ const WAN = { host: process.env.WAN_HOST, key: process.env.WAN_KEY, rport: 17721
 // the WAN host reaches the origin over the real WireGuard path (WAN_ORIGIN), the
 // raw baseline reaches Paper the same way (WAN_RAW) through a forwarder.
 const K8S = process.env.WAN_K8S ? { ns: process.env.K8S_NS ?? 'f8k2-wan', pod: process.env.K8S_POD ?? 'mc', kc: process.env.KUBECONFIG ?? path.join(os.homedir(), '.kube', 'config') } : null;
+// F9M3: Velocity and the bots also run in the test cluster (WAN_REMOTE=1); the Mac only
+// controls the test (ssh forward to the WAN host, kubectl, this script).
+const REMOTE = !!process.env.WAN_REMOTE;
+const RELAY_IP = process.env.WAN_RELAY_IP; // Mac LAN address the pod reaches the ssh forward on
 const kArgs = (...a) => ['--kubeconfig', K8S.kc, '--request-timeout=30s', '-n', K8S.ns, ...a];
 const kexec = (cmd, input) => execFileSync('kubectl', kArgs('exec', '-i', K8S.pod, '--', ...cmd), { input, encoding: 'utf8', timeout: 120000 });
 const kenv = () => ({ ...process.env, K8S_KUBECONFIG: K8S.kc, K8S_NS: K8S.ns, K8S_POD: K8S.pod });
@@ -156,7 +160,7 @@ function startMonitor() {
       else if (s.freeGiB < LIMITS.stopFreeGiB) stop(`free disk ${s.freeGiB.toFixed(2)} GiB < ${LIMITS.stopFreeGiB} GiB`);
       else if (b.freeGiB - s.freeGiB > LIMITS.maxDiskDropGiB) stop(`free disk fell ${(b.freeGiB - s.freeGiB).toFixed(2)} GiB during the campaign (unexpected writes)`);
       if (s.pressure !== null && s.pressure >= 4) stop(`memory pressure critical (${s.pressure})`);
-      if (s.pressure !== null && s.pressure >= 2) { safety.pressureHigh = (safety.pressureHigh ?? 0) + 1; if (safety.pressureHigh >= 3) stop(`memory pressure warning for ${safety.pressureHigh} samples`); } else safety.pressureHigh = 0;
+      if (s.pressure !== null && s.pressure >= (REMOTE ? 4 : 2)) { safety.pressureHigh = (safety.pressureHigh ?? 0) + 1; if (safety.pressureHigh >= 3) stop(`memory pressure warning for ${safety.pressureHigh} samples`); } else safety.pressureHigh = 0;
       if (s.swapUsedMiB !== null && b.swapUsedMiB !== null && s.swapUsedMiB - b.swapUsedMiB > LIMITS.maxSwapGrowMiB) stop(`swap grew ${(s.swapUsedMiB - b.swapUsedMiB).toFixed(0)} MiB`);
       if (s.idle !== null && s.idle < LIMITS.minIdlePct) { safety.idleLow++; if (safety.idleLow >= LIMITS.idleSamples) stop(`CPU idle below ${LIMITS.minIdlePct}% for ${safety.idleLow} samples`); } else safety.idleLow = 0;
       if (s.load1 > LIMITS.maxLoad1) stop(`load average ${s.load1.toFixed(1)} > ${LIMITS.maxLoad1}`);
@@ -424,7 +428,7 @@ function velocityToml(port, backend, onlineMode) {
     .replace(/^login-ratelimit = .*$/m, 'login-ratelimit = 0') // bots log in from one address
     .replace(/^enable-player-address-logging = .*$/m, 'enable-player-address-logging = false');
   // only one backend; no forced hosts
-  t = t.replace(/\[servers\][\s\S]*?\[advanced\]/, `[servers]\nlobby = "127.0.0.1:${backend}"\ntry = [\n    "lobby"\n]\n\n[forced-hosts]\n\n[advanced]`);
+  t = t.replace(/\[servers\][\s\S]*?\[advanced\]/, `[servers]\nlobby = "${typeof backend === 'string' ? backend : `127.0.0.1:${backend}`}"\ntry = [\n    "lobby"\n]\n\n[forced-hosts]\n\n[advanced]`);
   return t;
 }
 function execFileSyncText(cmd, a) { return execFileSync(cmd, a, { encoding: 'utf8', maxBuffer: 1 << 20 }); }
@@ -439,7 +443,12 @@ async function startVelocity(port, backend, { onlineMode = false, secret = veloc
   fs.writeFileSync(path.join(dir, 'plugins', 'bStats', 'config.txt'),
     `enabled=false\nserver-uuid=${crypto.randomUUID()}\nlog-errors=false\nlog-sent-data=false\nlog-response-status-text=false\n`);
   const cmd = ['-n', '10', VEL_JAVA, '-Xms256M', '-Xmx512M', '-XX:ActiveProcessorCount=2', '-XX:+UseG1GC', '-jar', VEL_JAR];
-  const proc = own('velocity', spawn('nice', cmd, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] }), [port], `nice ${cmd.join(' ')} (online-mode=${onlineMode}, backend ${backend})`);
+  let proc;
+  if (REMOTE) {
+    execFileSync('sh', ['-c', `kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- sh -c 'rm -rf /work/vel && mkdir -p /work/vel' && tar -C "$D" -cf - . | kubectl --kubeconfig "$KC" --request-timeout=60s -n "$NS" exec -i -c velocity cl -- tar -C /work/vel -xf -`], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns, D: dir }, timeout: 120000 });
+    proc = own('velocity', spawn('kubectl', kArgs('exec', '-i', '-c', 'velocity', 'cl', '--', 'sh', '-c', 'cd /work/vel && exec java -Xms256M -Xmx512M -XX:ActiveProcessorCount=2 -XX:+UseG1GC -jar /work/velocity.jar'), { stdio: ['pipe', 'pipe', 'pipe'] }), [port], `kubectl exec (Velocity in test pod, backend ${backend})`);
+  } else
+  proc = own('velocity', spawn('nice', cmd, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] }), [port], `nice ${cmd.join(' ')} (online-mode=${onlineMode}, backend ${backend})`);
   const out = [];
   lines(proc.stdout, (l) => { out.push(l.replace(/\x1b\[[0-9;]*m/g, '')); if (out.length > 5000) out.splice(0, 1000); });
   lines(proc.stderr, (l) => out.push(l));
@@ -508,6 +517,8 @@ const pending = new Map();
 let rpcId = 0;
 async function startBots() {
   const cmd = ['-n', '10', process.execPath, '--max-old-space-size=1536', path.join(HERE, 'bots.mjs')];
+  if (REMOTE) botsProc = own('bots', spawn('kubectl', kArgs('exec', '-i', '-c', 'bots', 'cl', '--', 'sh', '-c', 'cd /work/bots && exec node --max-old-space-size=1536 /work/bots/bots.mjs'), { stdio: ['pipe', 'pipe', 'inherit'] }), [], 'kubectl exec (bots in test pod)');
+  else
   botsProc = own('bots', spawn('nice', cmd, { cwd: TESTBED, stdio: ['pipe', 'pipe', 'inherit'] }), [], `nice ${cmd.join(' ')}`);
   let ready;
   const readyP = new Promise((r) => { ready = r; });
@@ -646,7 +657,7 @@ async function withRun(modeKey, rate, label, fn) {
         ctx.fwd = own('wan-fwd', spawn('ssh', [...sshArgs(), `python3 "$HOME/fcns-wan/fwd.py" ${WAN.rport} ${process.env.WAN_RAW.replace(':', ' ')}`], { stdio: ['pipe', 'ignore', 'inherit'] }), [], 'raw forwarder on the WAN host');
       }
       const fw = k8sRun
-        ? ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${isFcn ? PORTS.gateway : WAN.rport}`]
+        ? ['-L', `${REMOTE ? RELAY_IP : '127.0.0.1'}:${PORTS.gateway}:127.0.0.1:${isFcn ? PORTS.gateway : WAN.rport}`]
         : isFcn
         ? ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${PORTS.gateway}`, '-R', `127.0.0.1:${PORTS.shaperTunnel}:127.0.0.1:${PORTS.shaperTunnel}`]
         : ['-L', `127.0.0.1:${PORTS.gateway}:127.0.0.1:${WAN.rport}`, '-R', `127.0.0.1:${WAN.rport}:127.0.0.1:${PORTS.shaperRaw}`];
@@ -654,21 +665,23 @@ async function withRun(modeKey, rate, label, fn) {
       lines(tunnel.stderr, (l) => log('wan-tunnel:', l));
       ctx.vps = [];
       vpsMon = spawn('ssh', [...sshArgs(), 'bash -s'], { stdio: ['pipe', 'pipe', 'ignore'] });
-      vpsMon.stdin.write(`while :; do echo "$(date +%s) $(awk '/MemAvailable/{print $2}' /proc/meminfo) $(cut -d' ' -f1 /proc/loadavg) $(ps -C fcns-gateway -o rss=,cputime= | head -1 | awk '{print $1" "$2}')"; sleep 5; done\n`);
+      vpsMon.stdin.write(`while :; do echo "$(date +%s) $(awk '/MemAvailable/{print $2}' /proc/meminfo) $(cut -d' ' -f1 /proc/loadavg) $(awk '/wg0:/{print $2" "$10}' /proc/net/dev) $(ps -C fcns-gateway -o rss=,cputime= | head -1 | awk '{print $1" "$2}')"; sleep 5; done\n`);
       lines(vpsMon.stdout, (l) => {
-        const [t, mem, load, rss, cpu] = l.split(' ');
-        ctx.vps.push({ t: Number(t) * 1000, memAvailKiB: Number(mem), load1: Number(load), gwRssKiB: Number(rss) || null, gwCpu: cpu ?? null });
+        const [t, mem, load, wgrx, wgtx, rss, cpu] = l.split(' ');
+        ctx.vps.push({ t: Number(t) * 1000, memAvailKiB: Number(mem), load1: Number(load), wg0RxBytes: Number(wgrx), wg0TxBytes: Number(wgtx), gwRssKiB: Number(rss) || null, gwCpu: cpu ?? null });
         if (Number(load) > 3) safety.stopReason ??= `VPS load ${load} > 3`;
         if (Number(mem) < 120000) safety.stopReason ??= `VPS MemAvailable ${mem} KiB < 120000`;
       });
       if (k8sRun) {
         ctx.pod = [];
-        podMon = spawn('sh', ['-c', 'while :; do echo "$(date +%s) $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n "$K8S_NS" top pod "$K8S_POD" --no-headers 2>/dev/null) | $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s top node k3sctl --no-headers 2>/dev/null)"; sleep 10; done'], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
+        podMon = spawn('sh', ['-c', 'while :; do echo "$(date +%s) $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s -n "$K8S_NS" top pod --no-headers 2>/dev/null | tr -s " " | tr "\n" ";") | $(kubectl --kubeconfig "$K8S_KUBECONFIG" --request-timeout=15s top node k3sctl --no-headers 2>/dev/null)"; sleep 10; done'], { env: kenv(), stdio: ['ignore', 'pipe', 'ignore'] });
         lines(podMon.stdout, (l) => {
-          const m = /^(\d+) \S+\s+(\d+)m\s+(\d+)Mi \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%/.exec(l);
+          const m = /^(\d+) (.*) \| \S+\s+(\d+)m\s+(\d+)%\s+(\d+)Mi\s+(\d+)%/.exec(l);
           if (!m) return;
-          const [t, pc, pm, nc, ncp, nm, nmp] = m.slice(1).map(Number);
-          ctx.pod.push({ t: t * 1000, podCpuM: pc, podMemMi: pm, nodeCpuM: nc, nodeCpuPct: ncp, nodeMemMi: nm, nodeMemPct: nmp });
+          const pods = {};
+          for (const x of m[2].split(';')) { const q = /^\s*(\S+) (\d+)m (\d+)Mi/.exec(x); if (q) pods[q[1]] = { cpuM: Number(q[2]), memMi: Number(q[3]) }; }
+          const [t, nc, ncp, nm, nmp] = [m[1], m[3], m[4], m[5], m[6]].map(Number);
+          ctx.pod.push({ t: t * 1000, pods, nodeCpuM: nc, nodeCpuPct: ncp, nodeMemMi: nm, nodeMemPct: nmp });
           if (ncp > 85 || nmp > 70) safety.stopReason ??= `k3sctl load cpu ${ncp}% mem ${nmp}% above the limit`;
         });
       }
@@ -687,7 +700,7 @@ async function withRun(modeKey, rate, label, fn) {
     }
     if (viaVelocity) {
       // players reach Velocity; Velocity's backend is the FCN gateway or the raw link
-      await startVelocity(PORTS.velocity, ctx.port, { onlineMode: false });
+      await startVelocity(PORTS.velocity, REMOTE ? `${RELAY_IP}:${ctx.port}` : ctx.port, { onlineMode: false });
       ctx.backendPort = ctx.port;
       ctx.port = PORTS.velocity;
       ctx.velocity = true;
@@ -1369,7 +1382,7 @@ async function scenarioRollback(ctx) {
   const a = `${ctx.prefix}r`;
   await step(ctx, 'R1_rollback_to_raw', async (t0) => {
     await stopVelocity();
-    await startVelocity(PORTS.velocity, PORTS.paper, { onlineMode: false });
+    await startVelocity(PORTS.velocity, REMOTE ? `paper.${K8S.ns}.svc.cluster.local:${PORTS.paper}` : PORTS.paper, { onlineMode: false });
     const [c] = await bot('connect', { names: [a], port: PORTS.velocity, vd: 8, timeoutMs: 120000 });
     if (!c.ok) throw new Error(c.err);
     const ch = await bot('chunks', { names: [a], since: t0, quietMs: QUIET(ctx.rate), timeoutMs: 400000 }, 450000);
@@ -1378,7 +1391,14 @@ async function scenarioRollback(ctx) {
     return { login: c, chunks: ch[0], chat };
   });
 }
+function remoteSetup() {
+  const sh = (c, ctr) => execFileSync('sh', ['-c', c], { env: { ...process.env, KC: K8S.kc, NS: K8S.ns }, timeout: 300000 });
+  sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -i -c bots cl -- sh -c 'cat > /work/bots/bots.mjs' < "${path.join(HERE, 'bots.mjs')}"`);
+  sh(`kubectl --kubeconfig "$KC" -n "$NS" exec -i -c velocity cl -- sh -c 'test -s /work/velocity.jar || cat > /work/velocity.jar' < "${VEL_JAR}"`);
+  log('remote bots and Velocity files are in place');
+}
 async function planWan(modes, reps) {
+  if (REMOTE) remoteSetup();
   const prev = setPaperVelocity(true, velocitySecret());
   try {
     await startPaper();
@@ -1443,8 +1463,15 @@ async function main() {
     const ok = await new Promise((r) => { const s = net.createServer(); s.once('error', () => r(false)); s.listen(p, '127.0.0.1', () => s.close(() => r(true))); });
     if (!ok) throw new Error(`port ${p} (${k}) is in use; refusing to start`);
   }
+  if (REMOTE) { // one remote campaign at a time (no double runs)
+    const lock = path.join(ROOT, '.tmp', 'wan-remote.lock');
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    try { const pid = Number(fs.readFileSync(lock, 'utf8')); if (pid && (() => { try { process.kill(pid, 0); return true; } catch { return false; } })()) throw new Error(`another remote campaign is running (pid ${pid})`); } catch (e) { if (e.code !== 'ENOENT' && /another remote/.test(e.message)) throw e; }
+    fs.writeFileSync(lock, String(process.pid));
+    process.on('exit', () => { try { fs.unlinkSync(lock); } catch {} });
+  }
   safety.baseline = await sysSample();
-  if (safety.baseline.pressure !== null && safety.baseline.pressure >= 2) throw new Error(`memory pressure already ${safety.baseline.pressure}`);
+  if (safety.baseline.pressure !== null && safety.baseline.pressure >= (REMOTE ? 4 : 2)) throw new Error(`memory pressure already ${safety.baseline.pressure}`);
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const worldBefore = dirGiB(path.join(SERVER_DIR, WORLD));
   startMonitor();

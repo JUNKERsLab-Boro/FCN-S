@@ -10,7 +10,7 @@ apiVersion: v1
 kind: ResourceQuota
 metadata: {name: cap, namespace: f8k2-wan}
 spec:
-  hard: {pods: "2", requests.cpu: "1", requests.memory: 2Gi, limits.cpu: "3", limits.memory: 4Gi, services.nodeports: "2"}
+  hard: {pods: "2", requests.cpu: "2", requests.memory: 4Gi, limits.cpu: "6", limits.memory: 8Gi, services.nodeports: "2"}
 ---
 apiVersion: v1
 kind: Pod
@@ -28,6 +28,36 @@ spec:
     resources:
       requests: {cpu: 500m, memory: 1Gi}
       limits: {cpu: "2", memory: 3Gi}
+    volumeMounts: [{name: work, mountPath: /work}]
+  volumes:
+  - name: work
+    emptyDir: {sizeLimit: 2Gi}
+---
+# F9M3: Velocity (Java 25) and the bot clients run here, so the Mac only controls the test
+apiVersion: v1
+kind: Pod
+metadata: {name: cl, namespace: f8k2-wan, labels: {app: cl}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: k3sctl}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 5
+  containers:
+  - name: velocity
+    image: eclipse-temurin:25-jre
+    imagePullPolicy: IfNotPresent
+    command: ["sleep", "infinity"]
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {cpu: "1", memory: 1Gi}
+    volumeMounts: [{name: work, mountPath: /work}]
+  - name: bots
+    image: node:22-slim
+    imagePullPolicy: IfNotPresent
+    command: ["sleep", "infinity"]
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {cpu: "1500m", memory: 2Gi}
     volumeMounts: [{name: work, mountPath: /work}]
   volumes:
   - name: work
