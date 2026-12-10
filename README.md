@@ -14,6 +14,59 @@ FCN-S gateway ══(FCN-S protocol inside WireGuard)══> FCN-S origin (home)
 
 Design (Japanese): [DESIGN.md](DESIGN.md).
 
+## Overview
+
+- Written in Go. No client mod is needed: players use an ordinary Minecraft
+  Java client and the usual server address.
+- A **gateway** on a VPS keeps a persistent, size-bounded content-addressed
+  cache; an **origin** next to the home Paper server replaces chunk packets
+  the gateway already holds with short references.
+- The two sides talk the authenticated FCN-S protocol (pre-shared key, HMAC),
+  for example inside a WireGuard tunnel (see [docs/DEPLOY.md](docs/DEPLOY.md)).
+- A proxy that terminates Minecraft authentication and encryption (for
+  example [Gate](https://github.com/minekube/gate) or Velocity, with modern
+  forwarding) sits in front of the gateway. Minecraft online-mode
+  authentication is not disabled for players.
+
+## Measured results (test environment)
+
+Measured with a mineflayer bot on a single test Paper 1.21.11 (compression
+threshold 256), Gate with modern forwarding, a test gateway and origin; the
+same bot joins repeatedly. Numbers are the share of bytes not sent over the
+gateway-origin link, compared with the same Minecraft stream sent without
+references. They are from a small test world and one bot; treat them as
+indicative, not as a guarantee.
+
+| situation | result |
+|---|---|
+| first join (empty cache) | wire bytes 0.4-1.7% **above** the application bytes (frame headers, no references yet) |
+| revisit after the cache is warm (chunks unchanged) | 41-82% fewer bytes over the link across runs (e.g. 63.5%, 80.1%, and 82% for six sessions of three bots) |
+| first revisit after a Paper restart | 0 references: Paper re-sent changed chunk packets; references returned on the next visit (80.1%) |
+
+Chunk packets of a freshly generated world change between joins while
+lighting settles, so early revisits do not match; stable chunks match.
+
+## Limits and known issues
+
+- Only play-state Chunk Data (0x2c) of protocol 774 is cached. Other
+  traffic is passed through.
+- Encrypted streams cannot be cached: the FCN-S origin must see plain
+  Minecraft frames, so the proxy in front must terminate player encryption,
+  and the gateway-origin link must be protected (WireGuard, authenticated
+  FCN-S protocol).
+- The gateway and origin must be reachable from each other; the origin's
+  listener should not be exposed to untrusted networks.
+- Bedrock (Geyser/Floodgate) paths are not handled by FCN-S.
+- Production use: this release candidate has been exercised in test
+  environments; it has not yet been in service on a public production
+  server.
+
+## Attribution
+
+Please keep the copyright notice and the license text in copies. Original
+project: FCN-S, https://github.com/JUNKERsLab-Boro/FCN-S (author:
+JUNKERsLab-Boro).
+
 ## Status
 
 | part | state |
@@ -23,7 +76,7 @@ Design (Japanese): [DESIGN.md](DESIGN.md).
 | Phase 3: references from home, delivery from the VPS cache | **implemented and tested** (`internal/relay`, `internal/wire`, `cmd/fcns-gateway`, `cmd/fcns-origin`), tunnel protocol FCN-S v2 (S9M5: batched references and acknowledgements), **not compatible with FCN v2/v3/v4 or FCN-S v1** |
 | Phase 4: prefetch with bandwidth and priority control | design only |
 | deployment and rollback | [docs/DEPLOY.md](docs/DEPLOY.md) (not yet performed) |
-| measurements | synthetic relay benchmark vs FCN v4 on a Mac (`benchmarks/run-relay.sh`); one real Minecraft first join through Velocity and FCN-S on a Mac; none on the VPS |
+| measurements | see "Measured results" above; synthetic relay benchmark vs FCN v4 on a Mac (`benchmarks/run-relay.sh`) |
 
 ## The cache (Phase 1)
 
@@ -110,4 +163,4 @@ refuses to start and stops the command when free space is low); see
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. Copyright (c) 2026 JUNKERsLab-Boro. Original project: FCN-S, https://github.com/JUNKERsLab-Boro/FCN-S. See [LICENSE](LICENSE).

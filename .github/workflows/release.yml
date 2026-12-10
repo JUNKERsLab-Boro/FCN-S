@@ -1,0 +1,30 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          mkdir -p out
+          for arch in amd64 arm64; do
+            for cmd in fcns-gateway fcns-origin; do
+              CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o out/$cmd-linux-$arch ./cmd/$cmd
+            done
+          done
+          (cd out && sha256sum * > SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-rc*|*-beta*|*-alpha*) flags="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" out/* --title "$GITHUB_REF_NAME" --generate-notes $flags
