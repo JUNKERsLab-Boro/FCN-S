@@ -392,7 +392,7 @@ func TestStatusAndOtherVersionsPassThrough(t *testing.T) {
 	r := newRig(t)
 	got := r.session(774, 1, nil) // status ping
 	r.mustExact(got)
-	got = r.session(773, 2, nil) // another protocol version
+	got = r.session(777, 2, nil) // a protocol version the tracker does not know (773 and others are supported since multi-version)
 	r.mustExact(got)
 	if r.origin.Stats.Datas.Load() != 0 || r.origin.Stats.PassthroughConns.Load() != 2 {
 		t.Fatalf("datas %d passthrough %d", r.origin.Stats.Datas.Load(), r.origin.Stats.PassthroughConns.Load())

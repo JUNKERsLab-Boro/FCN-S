@@ -16,18 +16,46 @@ import (
 )
 
 // Protocol is the only protocol version whose chunks are cached.
+// Protocol is the protocol version FCN-S v1.0.0-rc1 was built for (Minecraft 1.21.11).
 const Protocol = 774
 
-// Packet IDs (protocol 774).
+// Packet IDs that are the same in every supported protocol version (login state).
 const (
-	idHandshake          = 0x00 // handshake, c->s
-	idLoginEncryption    = 0x01 // login, s->c: the stream will be encrypted
-	idLoginSuccess       = 0x02 // login, s->c
-	idLoginCompression   = 0x03 // login, s->c
-	idConfigFinish       = 0x03 // configuration, s->c
-	idPlayChunk          = 0x2c // play, s->c: Chunk Data and Update Light
-	idPlayStartConfigure = 0x74 // play, s->c
+	idHandshake        = 0x00 // handshake, c->s
+	idLoginEncryption  = 0x01 // login, s->c: the stream will be encrypted
+	idLoginSuccess     = 0x02 // login, s->c
+	idLoginCompression = 0x03 // login, s->c
 )
+
+// versionIDs are the server->client packet IDs that differ by protocol version.
+type versionIDs struct {
+	chunk          int // play: Chunk Data and Update Light
+	startConfigure int // play: Start Configuration
+	configFinish   int // configuration: Finish Configuration
+}
+
+// supported lists the client protocol versions the tracker understands (1.20.2 to 26.1.x).
+// Source: PrismarineJS minecraft-data protocol tables (packet_map_chunk, packet_start_configuration,
+// packet_finish_configuration). Protocol 774 (1.21.11) is the version FCN-S v1.0.0-rc1 was written and tested for.
+// Other versions reach the origin when ViaVersion on the Paper server translates for older/newer clients;
+// the stream then uses the client's protocol. Anything not listed (for example 776/777) stays passthrough.
+var supported = map[int]versionIDs{
+	764: {0x25, 0x65, 0x02}, // 1.20.2
+	765: {0x25, 0x67, 0x02}, // 1.20.3 / 1.20.4
+	766: {0x27, 0x69, 0x03}, // 1.20.5 / 1.20.6
+	767: {0x27, 0x69, 0x03}, // 1.21 / 1.21.1
+	768: {0x28, 0x70, 0x03}, // 1.21.2 / 1.21.3
+	769: {0x28, 0x70, 0x03}, // 1.21.4
+	770: {0x27, 0x6f, 0x03}, // 1.21.5
+	771: {0x27, 0x6f, 0x03}, // 1.21.6
+	772: {0x27, 0x6f, 0x03}, // 1.21.7 / 1.21.8
+	773: {0x2c, 0x74, 0x03}, // 1.21.9 / 1.21.10
+	774: {0x2c, 0x74, 0x03}, // 1.21.11
+	775: {0x2d, 0x76, 0x03}, // 26.1.x
+}
+
+// Supported reports whether connections speaking this client protocol are tracked.
+func Supported(protocol int) bool { _, ok := supported[protocol]; return ok }
 
 // MaxFrame bounds a frame (length prefix included): Minecraft's packet
 // length is a VarInt of at most 3 bytes (2,097,151).
@@ -136,6 +164,7 @@ const (
 type Tracker struct {
 	st         state
 	compressed bool
+	ids        versionIDs
 	zr         io.ReadCloser
 	head       [8]byte
 	Reason     string // why caching was turned off, if it was
@@ -151,10 +180,13 @@ func NewTracker(handshake []byte) *Tracker {
 		t.Reason = "handshake: " + err.Error()
 	case next != 2 && next != 3:
 		t.Reason = "not a login (status ping)"
-	case proto != Protocol:
-		t.Reason = "protocol version not supported for caching"
 	default:
-		t.st = stLogin
+		ids, ok := supported[proto]
+		if !ok {
+			t.Reason = "protocol version not supported for caching"
+			break
+		}
+		t.ids, t.st = ids, stLogin
 	}
 	return t
 }
@@ -229,16 +261,16 @@ func (t *Tracker) Frame(frame []byte) bool {
 		}
 		return false
 	case stConfig:
-		if id == idConfigFinish {
+		if id == t.ids.configFinish {
 			t.st = stPlay
 		}
 		return false
 	case stPlay:
 		switch id {
-		case idPlayStartConfigure:
+		case t.ids.startConfigure:
 			t.st = stConfig
 			return false
-		case idPlayChunk:
+		case t.ids.chunk:
 			return true
 		}
 	}
