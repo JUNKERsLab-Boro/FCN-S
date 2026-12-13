@@ -168,6 +168,7 @@ type Tracker struct {
 	zr         io.ReadCloser
 	head       [8]byte
 	Reason     string // why caching was turned off, if it was
+	lastChunk  bool   // last Frame() saw Chunk Data (diagnostics)
 }
 
 // NewTracker starts from the client's handshake frame. Only a login to
@@ -238,6 +239,7 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 // Frame inspects one server->client frame (in order) and reports whether it
 // may be cached. It never modifies the frame.
 func (t *Tracker) Frame(frame []byte) bool {
+	t.lastChunk = false
 	if t.st == stOff {
 		return false
 	}
@@ -271,6 +273,7 @@ func (t *Tracker) Frame(frame []byte) bool {
 			t.st = stConfig
 			return false
 		case t.ids.chunk:
+			t.lastChunk = true
 			return true
 		}
 	}
@@ -300,3 +303,6 @@ func compressionThreshold(frame []byte) (int, error) {
 	}
 	return 0, ErrVarInt
 }
+
+// Frame2IsChunk reports whether the last Frame() call was Chunk Data (diagnostics).
+func (t *Tracker) Frame2IsChunk() bool { return t.lastChunk }

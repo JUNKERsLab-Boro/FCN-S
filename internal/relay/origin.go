@@ -51,6 +51,35 @@ type OriginStats struct {
 	Wants, WantBytes               atomic.Uint64 // references the gateway could not resolve
 	WireOut                        atomic.Uint64 // bytes written to tunnels
 	PassthroughConns, TrackedConns atomic.Uint64
+	// fallback diagnostics: why bytes went out as RAW instead of cacheable
+	RawOffBytes   atomic.Uint64 // RAW after the tracker was off (passthrough conns and mid-stream fallbacks)
+	RawNonChunk   atomic.Uint64 // RAW of tracked frames that are not Chunk Data
+	RawSmallChunk atomic.Uint64 // Chunk Data below MinChunk
+	HoldLimited   atomic.Uint64 // known chunks sent as DATA because HoldMax was reached
+	MidOffs       atomic.Uint64 // tracked streams that turned off mid-stream
+	reasonMu      sync.Mutex
+	reasons       map[string]uint64
+}
+
+// CountReason records why a stream is (or went) passthrough.
+func (s *OriginStats) CountReason(r string) {
+	s.reasonMu.Lock()
+	if s.reasons == nil {
+		s.reasons = map[string]uint64{}
+	}
+	s.reasons[r]++
+	s.reasonMu.Unlock()
+}
+
+// Reasons returns a copy of the per-reason counts.
+func (s *OriginStats) Reasons() map[string]uint64 {
+	s.reasonMu.Lock()
+	defer s.reasonMu.Unlock()
+	m := make(map[string]uint64, len(s.reasons))
+	for k, v := range s.reasons {
+		m[k] = v
+	}
+	return m
 }
 
 func (o *Origin) defaults() {
@@ -326,6 +355,7 @@ func (o *Origin) handle(tc net.Conn) {
 	}
 	if tr.Off() {
 		o.Stats.PassthroughConns.Add(1)
+		o.Stats.CountReason("start:" + tr.Reason)
 	} else {
 		o.Stats.TrackedConns.Add(1)
 	}
@@ -366,8 +396,14 @@ func (o *Origin) handle(tc net.Conn) {
 		rawOnly = append(rawOnly, b...)
 	}
 	var err2 error
+	offCounted := tr.Off() // start-off streams are already counted
 	for err2 == nil {
 		if tr.Off() {
+			if !offCounted {
+				offCounted = true
+				o.Stats.MidOffs.Add(1)
+				o.Stats.CountReason("mid:" + tr.Reason)
+			}
 			if err := flush(); err != nil {
 				err2 = err
 				break
@@ -376,6 +412,7 @@ func (o *Origin) handle(tc net.Conn) {
 			n, err := br.Read(buf)
 			if n > 0 {
 				o.Stats.RawBytes.Add(uint64(n))
+				o.Stats.RawOffBytes.Add(uint64(n))
 				if err := w.Send(wire.TRaw, buf[:n]); err != nil {
 					err2 = err
 					break
@@ -399,6 +436,9 @@ func (o *Origin) handle(tc net.Conn) {
 			key := sha256.Sum256(frame)
 			pmu.Lock()
 			useRef := o.Known.Has(key) && held+len(frame) <= o.HoldMax
+			if !useRef && o.Known.Has(key) {
+				o.Stats.HoldLimited.Add(1)
+			}
 			if useRef {
 				start() // before seq++: the header names this REF's seq
 				seq++
@@ -424,6 +464,11 @@ func (o *Origin) handle(tc net.Conn) {
 				continue
 			}
 		} else {
+			if tr.Frame2IsChunk() {
+				o.Stats.RawSmallChunk.Add(uint64(len(frame)))
+			} else {
+				o.Stats.RawNonChunk.Add(uint64(len(frame)))
+			}
 			addRaw(frame)
 		}
 		// send at least every 64 KiB of referenced data, so the gateway can

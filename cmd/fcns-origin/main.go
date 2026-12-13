@@ -88,7 +88,9 @@ func run(path string) error {
 			logger.Info("fcns-origin stats", "conns", o.Stats.Conns.Load(), "refs", o.Stats.Refs.Load(),
 				"ref_bytes", o.Stats.RefBytes.Load(), "data", o.Stats.Datas.Load(), "data_bytes", o.Stats.DataBytes.Load(),
 				"raw_bytes", o.Stats.RawBytes.Load(), "wants", o.Stats.Wants.Load(), "wire_out", o.Stats.WireOut.Load(),
-				"known", known.Len())
+				"known", known.Len(), "tracked_conns", o.Stats.TrackedConns.Load(), "passthrough_conns", o.Stats.PassthroughConns.Load(),
+				"raw_off_bytes", o.Stats.RawOffBytes.Load(), "raw_nonchunk_bytes", o.Stats.RawNonChunk.Load(), "raw_smallchunk_bytes", o.Stats.RawSmallChunk.Load(),
+				"hold_limited", o.Stats.HoldLimited.Load(), "mid_offs", o.Stats.MidOffs.Load(), "want_bytes", o.Stats.WantBytes.Load(), "off_reasons", fmt.Sprint(o.Stats.Reasons()))
 		}
 	}
 }
