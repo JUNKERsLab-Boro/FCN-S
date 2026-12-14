@@ -161,7 +161,7 @@ Findings:
   datagram payload is MTU - 28 = 1372 bytes, i.e. an IP packet of 1400 bytes, which fits WireGuard's 1420. **No MTU/fragmentation problem was found on the RakNet path**
   (only the client's oversized first probes of 1464-1472 bytes need fragmenting on the VPS; they get an answer). Lowering `mtu` to 1360 works the same way.
   Not verified under traffic: a full Bedrock session (Geyser validates the Xbox login chain, so no offline bot can join).
-- WireGuard path VPS to home: 40 pings 0 % loss, RTT 53-89 ms (mean 62.7, mdev 7.7); a 10-minute 5 pings/s run is recorded in AI-Memory.
+- WireGuard path VPS to home: 40 pings 0 % loss, RTT 53-89 ms (mean 62.7, mdev 7.7); a 10-minute run at 5 pings/s: 3000 sent, 3000 received (0 % loss), RTT 46.7 / 58.8 / 141.5 ms (min / mean / max, mdev 8.9); no outage in that window.
 - Java and Bedrock at the same time through FCN-S: not testable here (see above). Bedrock never passes through FCN-S, so the only interaction is
   Geyser -> Paper on the LAN; the Java path is unchanged.
 - Recommendations (not applied): watch the ICE state (log `Lost connectivity` with player and time); for WebRTC check that the VPS nginx UDP proxy
