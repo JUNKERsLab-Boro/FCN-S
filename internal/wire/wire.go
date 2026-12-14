@@ -35,7 +35,11 @@ import (
 )
 
 const (
-	Version    = 2 // 2: BATCH, multi-key STORED, deferred ACK (v1 peers are refused)
+	// Version is the newest tunnel version this build speaks. 2: BATCH,
+	// multi-key STORED, deferred ACK. 3: DELTA, short references (L1 slots),
+	// version negotiation (the lower of both sides is used; v1 is refused).
+	Version    = 3
+	MinVersion = 2
 	MaxPayload = 8<<20 + 64
 	macLen     = 16
 )
@@ -55,21 +59,41 @@ const (
 	// consecutive sequence numbers from first seq). Saves the per-message
 	// header and MAC on the many small packets between chunks.
 	TBatch = 8
+	// TDelta (v3), origin->gateway: seq u64 | key [32] | base key [32] | delta:
+	// the object with that key is the base object (which the gateway holds)
+	// changed by the delta (see package delta). Like a REF it takes the next
+	// sequence number, stays held at the origin until acknowledged and is
+	// answered by WANT (then DATA) if the base is missing or the result does
+	// not hash to key.
+	TDelta = 9
 )
+
+// L1Slots is the size of the per-connection short-reference table (v3).
+const L1Slots = 4096
 
 // Batch item kinds.
 const (
 	ItemRaw = 1
 	ItemRef = 2
+	// ItemShortRef (v3): slot uvarint | tag [4] (the first 4 bytes of the
+	// object's key, a guard against a table that is out of step: a mismatch
+	// is answered with WANT, never with another object). The slot is the number the object got
+	// when it was last sent in full on this connection (DATA, DELTA or a
+	// full REF, counted in stream order by both sides, modulo L1Slots); the
+	// batch's REFs, short or full, take consecutive sequence numbers.
+	ItemShortRef = 3
 )
 
 // BatchItem is one decoded item of a BATCH message.
 type BatchItem struct {
-	Ref  bool
-	Seq  uint64   // Ref only
-	Key  [32]byte // Ref only
-	N    int      // Ref only: object length
-	Data []byte   // raw bytes (aliases the payload)
+	Ref   bool
+	Short bool     // Ref only: Slot names the object, Key and N are unset
+	Slot  uint64   // Short only
+	Tag   [4]byte  // Short only
+	Seq   uint64   // Ref only
+	Key   [32]byte // Ref only
+	N     int      // Ref only: object length
+	Data  []byte   // raw bytes (aliases the payload)
 }
 
 // AppendRawItem / AppendRefItem build a BATCH payload (after an 8-byte
@@ -78,6 +102,12 @@ func AppendRawItem(b, data []byte) []byte {
 	b = append(b, ItemRaw)
 	b = binary.AppendUvarint(b, uint64(len(data)))
 	return append(b, data...)
+}
+
+func AppendShortRefItem(b []byte, slot uint64, tag [4]byte) []byte {
+	b = append(b, ItemShortRef)
+	b = binary.AppendUvarint(b, slot)
+	return append(b, tag[:]...)
 }
 
 func AppendRefItem(b []byte, key [32]byte, n int) []byte {
@@ -89,6 +119,11 @@ func AppendRefItem(b []byte, key [32]byte, n int) []byte {
 // ParseBatch decodes a BATCH payload. maxRef bounds a referenced object's
 // length. Empty items, unknown kinds and truncated items are errors.
 func ParseBatch(p []byte, maxRef int) ([]BatchItem, error) {
+	return ParseBatchV(p, maxRef, 2)
+}
+
+// ParseBatchV is ParseBatch for tunnel version ver (short references need 3).
+func ParseBatchV(p []byte, maxRef int, ver int) ([]BatchItem, error) {
 	if len(p) < 8 {
 		return nil, ErrProtocol
 	}
@@ -121,6 +156,19 @@ func ParseBatch(p []byte, maxRef int) ([]BatchItem, error) {
 			items = append(items, it)
 			p = p[32+k:]
 			seq++
+		case ItemShortRef:
+			if ver < 3 {
+				return nil, ErrProtocol
+			}
+			slot, k := binary.Uvarint(p)
+			if k <= 0 || slot >= L1Slots || len(p) < k+4 {
+				return nil, ErrProtocol
+			}
+			it := BatchItem{Ref: true, Short: true, Slot: slot, Seq: seq}
+			copy(it.Tag[:], p[k:])
+			items = append(items, it)
+			p = p[k+4:]
+			seq++
 		default:
 			return nil, ErrProtocol
 		}
@@ -142,7 +190,10 @@ var (
 const HandshakeTimeout = 10 * time.Second
 
 // Keys of one connection.
-type Keys struct{ Send, Recv []byte }
+type Keys struct {
+	Send, Recv []byte
+	Version    int // negotiated tunnel version
+}
 
 func mac(key []byte, parts ...[]byte) []byte {
 	m := hmac.New(sha256.New, key)
@@ -152,7 +203,10 @@ func mac(key []byte, parts ...[]byte) []byte {
 	return m.Sum(nil)
 }
 
-func derive(psk, nG, nO, epoch []byte) (g2o, o2g, tagO, tagG []byte) {
+func derive(psk, nG, nO, epoch []byte, ver int) (g2o, o2g, tagO, tagG []byte) {
+	if ver >= 3 { // bind the negotiated version, so it cannot be downgraded in flight
+		epoch = append(append([]byte(nil), epoch...), byte(ver))
+	}
 	g2o = mac(psk, []byte("fcns-g2o"), nG, nO, epoch)
 	o2g = mac(psk, []byte("fcns-o2g"), nG, nO, epoch)
 	tagO = mac(psk, []byte("fcns-o"), nG, nO, epoch)
@@ -160,65 +214,80 @@ func derive(psk, nG, nO, epoch []byte) (g2o, o2g, tagO, tagG []byte) {
 	return
 }
 
-func hello(nonce, tail []byte) []byte {
+func hello(ver int, nonce, tail []byte) []byte {
 	b := append([]byte(nil), magic...)
-	b = binary.BigEndian.AppendUint16(b, Version)
+	b = binary.BigEndian.AppendUint16(b, uint16(ver))
 	b = append(b, nonce...)
 	return append(b, tail...)
 }
 
-func readHello(r io.Reader, tailLen int) (nonce, tail []byte, err error) {
+func readHello(r io.Reader, tailLen int) (ver int, nonce, tail []byte, err error) {
 	b := make([]byte, 4+2+32+tailLen)
 	if _, err := io.ReadFull(r, b); err != nil {
-		return nil, nil, err
+		return 0, nil, nil, err
 	}
 	if string(b[:4]) != string(magic) {
-		return nil, nil, fmt.Errorf("%w: not an FCN-S peer", ErrProtocol)
+		return 0, nil, nil, fmt.Errorf("%w: not an FCN-S peer", ErrProtocol)
 	}
-	if v := binary.BigEndian.Uint16(b[4:]); v != Version {
-		return nil, nil, fmt.Errorf("%w: peer speaks version %d, this is %d", ErrProtocol, v, Version)
+	v := int(binary.BigEndian.Uint16(b[4:]))
+	if v < MinVersion {
+		return 0, nil, nil, fmt.Errorf("%w: peer speaks version %d, the oldest supported is %d", ErrProtocol, v, MinVersion)
 	}
-	return b[6:38], b[38:], nil
+	return v, b[6:38], b[38:], nil
 }
 
 // ClientHandshake runs the gateway side. epoch identifies the gateway's
 // cache (a new cache gets a new epoch).
 func ClientHandshake(c net.Conn, psk []byte, epoch [16]byte, timeout time.Duration) (Keys, error) {
+	return ClientHandshakeV(c, psk, epoch, timeout, Version)
+}
+
+// ClientHandshakeV is ClientHandshake offering at most tunnel version maxVer.
+func ClientHandshakeV(c net.Conn, psk []byte, epoch [16]byte, timeout time.Duration, maxVer int) (Keys, error) {
 	c.SetDeadline(time.Now().Add(timeout))
 	defer c.SetDeadline(time.Time{})
 	nG := make([]byte, 32)
 	rand.Read(nG)
-	if _, err := c.Write(hello(nG, epoch[:])); err != nil {
+	if _, err := c.Write(hello(maxVer, nG, epoch[:])); err != nil {
 		return Keys{}, err
 	}
-	nO, tag, err := readHello(c, 32)
+	ver, nO, tag, err := readHello(c, 32)
 	if err != nil {
 		return Keys{}, err
 	}
-	g2o, o2g, tagO, tagG := derive(psk, nG, nO, epoch[:])
+	if ver > maxVer {
+		return Keys{}, fmt.Errorf("%w: peer chose version %d, offered at most %d", ErrProtocol, ver, maxVer)
+	}
+	g2o, o2g, tagO, tagG := derive(psk, nG, nO, epoch[:], ver)
 	if !hmac.Equal(tag, tagO) {
 		return Keys{}, ErrAuth
 	}
 	if _, err := c.Write(tagG); err != nil {
 		return Keys{}, err
 	}
-	return Keys{Send: g2o, Recv: o2g}, nil
+	return Keys{Send: g2o, Recv: o2g, Version: ver}, nil
 }
 
 // ServerHandshake runs the origin side and returns the gateway's epoch.
 func ServerHandshake(c net.Conn, psk []byte, timeout time.Duration) (Keys, [16]byte, error) {
+	return ServerHandshakeV(c, psk, timeout, Version)
+}
+
+// ServerHandshakeV is ServerHandshake speaking at most tunnel version maxVer.
+func ServerHandshakeV(c net.Conn, psk []byte, timeout time.Duration, maxVer int) (Keys, [16]byte, error) {
 	var epoch [16]byte
 	c.SetDeadline(time.Now().Add(timeout))
 	defer c.SetDeadline(time.Time{})
-	nG, ep, err := readHello(c, 16)
+	gv, nG, ep, err := readHello(c, 16)
 	if err != nil {
 		return Keys{}, epoch, err
 	}
+	ver := min(gv, maxVer)
 	copy(epoch[:], ep)
 	nO := make([]byte, 32)
 	rand.Read(nO)
-	g2o, o2g, tagO, tagG := derive(psk, nG, nO, epoch[:])
-	if _, err := c.Write(hello(nO, tagO)); err != nil {
+	g2o, o2g, tagO, tagG := derive(psk, nG, nO, epoch[:], ver)
+	if _, err := c.Write(hello(ver, nO, tagO)); err != nil {
 		return Keys{}, epoch, err
 	}
 	got := make([]byte, 32)
@@ -228,7 +297,7 @@ func ServerHandshake(c net.Conn, psk []byte, timeout time.Duration) (Keys, [16]b
 	if !hmac.Equal(got, tagG) {
 		return Keys{}, epoch, ErrAuth
 	}
-	return Keys{Send: o2g, Recv: g2o}, epoch, nil
+	return Keys{Send: o2g, Recv: g2o, Version: ver}, epoch, nil
 }
 
 // Writer sends authenticated messages; safe for concurrent use.
@@ -368,4 +437,20 @@ func ParseSeq(p []byte) (uint64, error) {
 		return 0, ErrProtocol
 	}
 	return binary.BigEndian.Uint64(p), nil
+}
+
+// DeltaPayload / ParseDelta build and read a TDelta payload.
+func DeltaHeader(seq uint64, key, base [32]byte) []byte {
+	b := binary.BigEndian.AppendUint64(nil, seq)
+	b = append(b, key[:]...)
+	return append(b, base[:]...)
+}
+
+func ParseDelta(p []byte) (seq uint64, key, base [32]byte, d []byte, err error) {
+	if len(p) < 8+64 {
+		return 0, key, base, nil, ErrProtocol
+	}
+	copy(key[:], p[8:40])
+	copy(base[:], p[40:72])
+	return binary.BigEndian.Uint64(p), key, base, p[72:], nil
 }

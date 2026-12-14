@@ -72,12 +72,28 @@ func chunkFields(x, z, version int) []byte {
 	return b
 }
 
+// chunkFieldsTail: a chunk whose body depends on (x, z) except for the last
+// bytes, which depend on version (like lighting at the end of a real packet).
+func chunkFieldsTail(x, z, version int) []byte {
+	r := rand.New(rand.NewSource(int64(x*1000003 + z*31)))
+	b := binary.BigEndian.AppendUint32(nil, uint32(x))
+	b = binary.BigEndian.AppendUint32(b, uint32(z))
+	body := make([]byte, 5000)
+	r.Read(body)
+	b = append(b, body...)
+	rt := rand.New(rand.NewSource(int64(version)*7919 + int64(x) + int64(z)*131))
+	tail := make([]byte, 600)
+	rt.Read(tail)
+	return append(b, tail...)
+}
+
 // serverScript is what the fake Paper sends: login, configuration, play.
 type serverScript struct {
 	loginExtra  int // size of a large Login Success (properties)
 	configExtra int // size of a large configuration packet (registry data)
 	chunks      [][3]int
 	tail        []byte // raw bytes after play packets (garbage test)
+	delta       bool   // chunks are mostly incompressible with a version-dependent tail (delta tests)
 }
 
 func (s serverScript) bytes() []byte {
@@ -88,7 +104,11 @@ func (s serverScript) bytes() []byte {
 	out = append(out, packet(true, 0x03, nil)...)                                          // Finish Configuration
 	out = append(out, packet(true, 0x30, []byte("join game"))...)
 	for _, c := range s.chunks {
-		out = append(out, packet(true, 0x2c, chunkFields(c[0], c[1], c[2]))...)
+		if s.delta {
+			out = append(out, packet(true, 0x2c, chunkFieldsTail(c[0], c[1], c[2]))...)
+		} else {
+			out = append(out, packet(true, 0x2c, chunkFields(c[0], c[1], c[2]))...)
+		}
 		out = append(out, packet(true, 0x26, []byte("light/keepalive"))...)
 	}
 	return append(out, s.tail...)

@@ -129,3 +129,33 @@ func TestEncryptionTurnsTrackingOffForGood(t *testing.T) {
 		t.Fatal("encryption request must switch tracking off")
 	}
 }
+
+func TestChunkPos(t *testing.T) {
+	for proto, ids := range supported {
+		for _, compressed := range []bool{false, true} {
+			tr := NewTracker(handshake(proto, 2))
+			if compressed {
+				tr.Frame(frame(false, idLoginCompression, appendVarInt(nil, 256)))
+			}
+			tr.Frame(frame(compressed, idLoginSuccess, make([]byte, 20)))
+			tr.Frame(frame(compressed, ids.configFinish, nil))
+			for _, c := range [][2]int32{{0, 0}, {-3, 70000}, {-2147483648, 2147483647}, {12, -1}} {
+				p := chunkPayload()
+				binary.BigEndian.PutUint32(p, uint32(c[0]))
+				binary.BigEndian.PutUint32(p[4:], uint32(c[1]))
+				if !tr.Frame(frame(compressed, ids.chunk, p)) {
+					t.Fatalf("protocol %d: chunk not cacheable", proto)
+				}
+				x, z, ok := tr.ChunkPos()
+				if !ok || x != c[0] || z != c[1] {
+					t.Fatalf("protocol %d compressed=%v: pos %d,%d ok=%v want %v", proto, compressed, x, z, ok, c)
+				}
+			}
+			// a non-chunk packet has no position
+			tr.Frame(frame(compressed, 0x01, chunkPayload()))
+			if _, _, ok := tr.ChunkPos(); ok {
+				t.Fatalf("protocol %d: position for a non-chunk packet", proto)
+			}
+		}
+	}
+}

@@ -166,7 +166,8 @@ type Tracker struct {
 	compressed bool
 	ids        versionIDs
 	zr         io.ReadCloser
-	head       [8]byte
+	head       [24]byte
+	headN      int    // bytes of the last packet's (inflated) start kept in head
 	Reason     string // why caching was turned off, if it was
 	lastChunk  bool   // last Frame() saw Chunk Data (diagnostics)
 }
@@ -209,6 +210,7 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 	}
 	body := frame[n:]
 	if !t.compressed {
+		t.headN = copy(t.head[:], body)
 		id, _, err := varIntAt(body)
 		return id, err
 	}
@@ -217,6 +219,7 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 		return 0, err
 	}
 	if dataLen == 0 {
+		t.headN = copy(t.head[:], body[m:])
 		id, _, err := varIntAt(body[m:])
 		return id, err
 	}
@@ -232,6 +235,13 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 	if err != nil && k == 0 {
 		return 0, err
 	}
+	// a short read is fine for the ID, but the coordinates need more
+	if k < len(t.head) {
+		if more, _ := io.ReadFull(t.zr, t.head[k:]); more > 0 {
+			k += more
+		}
+	}
+	t.headN = k
 	id, _, err := varIntAt(t.head[:k])
 	return id, err
 }
@@ -306,3 +316,20 @@ func compressionThreshold(frame []byte) (int, error) {
 
 // Frame2IsChunk reports whether the last Frame() call was Chunk Data (diagnostics).
 func (t *Tracker) Frame2IsChunk() bool { return t.lastChunk }
+
+// ChunkPos returns the chunk coordinates of the Chunk Data packet that the
+// last Frame() call reported (the packet starts with its chunk X and Z as
+// big-endian int32s). ok is false for any other packet.
+func (t *Tracker) ChunkPos() (x, z int32, ok bool) {
+	if !t.lastChunk {
+		return 0, 0, false
+	}
+	_, n, err := varIntAt(t.head[:t.headN])
+	if err != nil || t.headN < n+8 {
+		return 0, 0, false
+	}
+	b := t.head[n : n+8]
+	x = int32(uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3]))
+	z = int32(uint32(b[4])<<24 | uint32(b[5])<<16 | uint32(b[6])<<8 | uint32(b[7]))
+	return x, z, true
+}

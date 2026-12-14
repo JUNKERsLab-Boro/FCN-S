@@ -13,6 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"encoding/binary"
+
+	"fcns/internal/delta"
 	"fcns/internal/mc"
 	"fcns/internal/store"
 	"fcns/internal/wire"
@@ -32,6 +35,7 @@ type Gateway struct {
 	Idle       time.Duration // close a connection silent for this long (default 90 s)
 	Handshake  time.Duration // tunnel handshake limit (default 10 s)
 	Logger     *slog.Logger
+	MaxVersion int // cap on the tunnel version offered (0: the newest); for tests and rollouts
 
 	Stats GatewayStats
 
@@ -51,6 +55,9 @@ type GatewayStats struct {
 	Datas, DataBytes, Stored atomic.Uint64
 	StoreErrors, Corrupt     atomic.Uint64
 	ToClient, FromClient     atomic.Uint64
+	// tiers (tunnel v3)
+	Deltas, DeltaBytes, DeltaFails atomic.Uint64 // deltas applied (and the bytes rebuilt) / not applicable
+	ShortHits, ShortMisses         atomic.Uint64 // L1 references answered / not resolvable
 }
 
 // LoadEpoch returns the epoch stored in dir (the cache directory), creating
@@ -81,6 +88,9 @@ func (g *Gateway) defaults() {
 	}
 	if g.Handshake <= 0 {
 		g.Handshake = wire.HandshakeTimeout
+	}
+	if g.MaxVersion <= 0 || g.MaxVersion > wire.Version {
+		g.MaxVersion = wire.Version
 	}
 	if g.Logger == nil {
 		g.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -182,6 +192,10 @@ func (g *Gateway) Close(grace time.Duration) {
 	}
 }
 
+// tShortRef is the gateway's internal message type for an L1 reference taken
+// from a batch: seq u64 | slot u64 | tag [4].
+const tShortRef = 0xF1
+
 type queued struct {
 	typ byte
 	p   []byte
@@ -196,11 +210,16 @@ func (g *Gateway) handle(cc net.Conn) {
 		return
 	}
 	defer tc.Close()
-	keys, err := wire.ClientHandshake(tc, g.PSK, g.Epoch, g.Handshake)
+	keys, err := wire.ClientHandshakeV(tc, g.PSK, g.Epoch, g.Handshake, g.MaxVersion)
 	if err != nil {
 		g.Stats.Errors.Add(1)
 		g.Logger.Warn("tunnel handshake failed", "err", err)
 		return
+	}
+	ver := keys.Version
+	var slots *slotTable // L1 (v3)
+	if ver >= 3 {
+		slots = newSlotTable(false)
 	}
 	w := wire.NewWriter(tc, keys.Send)
 	w.Count = &g.Stats.Wire
@@ -273,14 +292,45 @@ func (g *Gateway) handle(cc net.Conn) {
 		return err
 	}
 	// process handles one message; done reports a clean end (CLOSE)
-	process := func(typ byte, p []byte) (done bool, err error) {
+	// fix: this DATA answers our WANT; its object already has its slot
+	process := func(typ byte, p []byte, fix bool) (done bool, err error) {
 		switch typ {
 		case wire.TRaw:
 			return false, write(p)
+		case tShortRef: // internal: seq u64 | slot u64 | tag [4]
+			seq := binary.BigEndian.Uint64(p)
+			key, n, ok := slots.resolve(binary.BigEndian.Uint64(p[8:]), [4]byte(p[16:20]))
+			if ok {
+				data, gerr := g.Store.Get(key)
+				if gerr == nil && len(data) == n {
+					g.Stats.ShortHits.Add(1)
+					g.Stats.RefHits.Add(1)
+					g.Stats.RefHitBytes.Add(uint64(n))
+					if err := write(data); err != nil {
+						return false, err
+					}
+					ack(seq, n)
+					return false, nil
+				}
+				if errors.Is(gerr, store.ErrCorrupt) {
+					g.Stats.Corrupt.Add(1)
+				}
+			} else {
+				g.Stats.ShortMisses.Add(1)
+			}
+			g.Stats.RefMisses.Add(1)
+			waiting, waitSeq = true, seq
+			if err := flushCtl(); err != nil {
+				return false, err
+			}
+			return false, w.Send(wire.TWant, wire.SeqPayload(seq))
 		case wire.TRef:
 			seq, key, n, err := wire.ParseRef(p)
 			if err != nil {
 				return false, err
+			}
+			if slots != nil {
+				slots.add(key, n)
 			}
 			data, gerr := g.Store.Get(key) // verified: SHA-256(data) == key
 			if gerr == nil && len(data) == n {
@@ -309,11 +359,53 @@ func (g *Gateway) handle(cc net.Conn) {
 			if sha256.Sum256(body) != key {
 				return false, wire.ErrProtocol // never cache or send mislabelled data
 			}
+			if slots != nil && !fix {
+				slots.add(key, len(body))
+			}
 			if err := write(body); err != nil {
 				return false, err
 			}
 			g.Stats.Datas.Add(1)
 			g.Stats.DataBytes.Add(uint64(len(body)))
+			if _, perr := g.Store.Put(body); perr == nil {
+				g.Stats.Stored.Add(1)
+				stored = append(stored, key[:]...)
+			} else {
+				g.Stats.StoreErrors.Add(1)
+			}
+			ack(seq, len(body))
+			return false, nil
+		case wire.TDelta:
+			if ver < 3 {
+				return false, wire.ErrProtocol
+			}
+			seq, key, base, d, err := wire.ParseDelta(p)
+			if err != nil {
+				return false, err
+			}
+			var body []byte
+			if bdata, gerr := g.Store.Get(base); gerr == nil {
+				if out, aerr := delta.Apply(bdata, d, mc.MaxFrame); aerr == nil && sha256.Sum256(out) == key {
+					body = out
+				}
+			} else if errors.Is(gerr, store.ErrCorrupt) {
+				g.Stats.Corrupt.Add(1)
+			}
+			tl, _ := delta.TargetLen(d)
+			slots.add(key, tl)
+			if body == nil { // base missing or result not exact: ask for the full packet
+				g.Stats.DeltaFails.Add(1)
+				waiting, waitSeq = true, seq
+				if err := flushCtl(); err != nil {
+					return false, err
+				}
+				return false, w.Send(wire.TWant, wire.SeqPayload(seq))
+			}
+			if err := write(body); err != nil {
+				return false, err
+			}
+			g.Stats.Deltas.Add(1)
+			g.Stats.DeltaBytes.Add(uint64(len(body)))
 			if _, perr := g.Store.Put(body); perr == nil {
 				g.Stats.Stored.Add(1)
 				stored = append(stored, key[:]...)
@@ -342,7 +434,7 @@ func (g *Gateway) handle(cc net.Conn) {
 			if typ == wire.TData {
 				if seq, _, _, perr := wire.ParseData(p); perr == nil && seq == waitSeq {
 					waiting = false
-					if ended, err2 = process(typ, p); err2 != nil || ended {
+					if ended, err2 = process(typ, p, true); err2 != nil || ended {
 						return
 					}
 					// drain what arrived meanwhile, in order
@@ -350,7 +442,7 @@ func (g *Gateway) handle(cc net.Conn) {
 						q := queue[0]
 						queue = queue[1:]
 						queueSize -= len(q.p)
-						ended, err2 = process(q.typ, q.p)
+						ended, err2 = process(q.typ, q.p, false)
 					}
 					return
 				}
@@ -362,7 +454,7 @@ func (g *Gateway) handle(cc net.Conn) {
 			}
 			return
 		}
-		ended, err2 = process(typ, p)
+		ended, err2 = process(typ, p, false)
 	}
 	for err2 == nil && !ended {
 		tc.SetReadDeadline(time.Now().Add(g.Idle))
@@ -372,7 +464,7 @@ func (g *Gateway) handle(cc net.Conn) {
 			break
 		}
 		if typ == wire.TBatch {
-			items, perr := wire.ParseBatch(p, mc.MaxFrame)
+			items, perr := wire.ParseBatchV(p, mc.MaxFrame, ver)
 			if perr != nil {
 				err2 = perr
 				break
@@ -381,7 +473,11 @@ func (g *Gateway) handle(cc net.Conn) {
 				if err2 != nil || ended {
 					break
 				}
-				if it.Ref {
+				if it.Short {
+					sp := binary.BigEndian.AppendUint64(nil, it.Seq)
+					sp = binary.BigEndian.AppendUint64(sp, it.Slot)
+					one(tShortRef, append(sp, it.Tag[:]...))
+				} else if it.Ref {
 					one(wire.TRef, wire.RefPayload(it.Seq, it.Key, it.N))
 				} else {
 					one(wire.TRaw, it.Data)

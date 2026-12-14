@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fcns/internal/delta"
 	"fcns/internal/mc"
 	"fcns/internal/wire"
 )
@@ -31,6 +32,17 @@ type Origin struct {
 	// first frame (default 10 s).
 	Handshake time.Duration
 	Logger    *slog.Logger
+	// LineageBytes is the memory (L2) for the latest packet of each chunk,
+	// the base of deltas (default 32 MiB; negative turns deltas off).
+	LineageBytes int64
+	// DeltaMaxPercent: a delta is sent only if it is at most this share of the
+	// full packet (default 85).
+	DeltaMaxPercent int
+	// MaxVersion caps the tunnel version offered (0: the newest); for tests
+	// and for pinning a rollout.
+	MaxVersion int
+
+	Lineage *Lineage
 
 	Stats OriginStats
 
@@ -57,8 +69,13 @@ type OriginStats struct {
 	RawSmallChunk atomic.Uint64 // Chunk Data below MinChunk
 	HoldLimited   atomic.Uint64 // known chunks sent as DATA because HoldMax was reached
 	MidOffs       atomic.Uint64 // tracked streams that turned off mid-stream
-	reasonMu      sync.Mutex
-	reasons       map[string]uint64
+	// tiers (tunnel v3)
+	Deltas, DeltaFrameBytes, DeltaWireBytes atomic.Uint64 // chunk packets sent as a delta: count, bytes they stood for, bytes sent
+	DeltaSkipped                            atomic.Uint64 // a base existed but the delta was not small enough
+	ShortRefs, ShortRefBytes                atomic.Uint64 // L1 hits
+	DeltaWants                              atomic.Uint64 // deltas the gateway could not apply
+	reasonMu                                sync.Mutex
+	reasons                                 map[string]uint64
 }
 
 // CountReason records why a stream is (or went) passthrough.
@@ -103,6 +120,18 @@ func (o *Origin) defaults() {
 	}
 	if o.Known == nil {
 		o.Known = LoadKnown("", 1<<20)
+	}
+	if o.DeltaMaxPercent <= 0 {
+		o.DeltaMaxPercent = 85
+	}
+	if o.MaxVersion <= 0 || o.MaxVersion > wire.Version {
+		o.MaxVersion = wire.Version
+	}
+	if o.Lineage == nil && o.LineageBytes >= 0 {
+		if o.LineageBytes == 0 {
+			o.LineageBytes = 32 << 20
+		}
+		o.Lineage = NewLineage(o.LineageBytes)
 	}
 }
 
@@ -216,7 +245,7 @@ func (c countWriter) Write(p []byte) (int, error) {
 // handle serves one tunnel connection.
 func (o *Origin) handle(tc net.Conn) {
 	o.Stats.Conns.Add(1)
-	keys, epoch, err := wire.ServerHandshake(tc, o.PSK, o.Handshake)
+	keys, epoch, err := wire.ServerHandshakeV(tc, o.PSK, o.Handshake, o.MaxVersion)
 	if err != nil {
 		o.Stats.Errors.Add(1)
 		o.Logger.Warn("tunnel handshake failed", "err", err)
@@ -238,9 +267,14 @@ func (o *Origin) handle(tc net.Conn) {
 		t.SetNoDelay(true)
 	}
 
+	ver := keys.Version
+	var slots *slotTable // L1 (v3)
+	if ver >= 3 {
+		slots = newSlotTable(true)
+	}
 	var (
 		pmu      sync.Mutex
-		pending  = map[uint64]pendingFrame{} // REFs not yet acknowledged
+		pending  = map[uint64]pendingFrame{} // REFs and deltas not yet acknowledged
 		held     int
 		trackerC = make(chan *mc.Tracker, 1)
 		failOnce sync.Once
@@ -314,6 +348,10 @@ func (o *Origin) handle(tc net.Conn) {
 				o.Stats.Wants.Add(1)
 				o.Stats.WantBytes.Add(uint64(len(f.frame)))
 				o.Known.Forget(f.key)
+				if f.hasBase { // the base may be what the gateway lacked
+					o.Known.Forget(f.base)
+					o.Stats.DeltaWants.Add(1)
+				}
 				o.Stats.Datas.Add(1)
 				o.Stats.DataBytes.Add(uint64(len(f.frame)))
 				if err := w.Send(wire.TData, wire.DataHeader(seq, f.key), f.frame); err != nil {
@@ -434,32 +472,81 @@ func (o *Origin) handle(tc net.Conn) {
 		}
 		if tr.Frame(frame) && len(frame) >= o.MinChunk {
 			key := sha256.Sum256(frame)
+			px, pz, hasPos := tr.ChunkPos()
+			cpos := chunkPos{px, pz}
+			known := o.Known.Has(key)
 			pmu.Lock()
-			useRef := o.Known.Has(key) && held+len(frame) <= o.HoldMax
-			if !useRef && o.Known.Has(key) {
+			useRef := known && held+len(frame) <= o.HoldMax
+			if !useRef && known {
 				o.Stats.HoldLimited.Add(1)
 			}
 			if useRef {
 				start() // before seq++: the header names this REF's seq
 				seq++
-				pending[seq] = pendingFrame{key, frame}
+				pending[seq] = pendingFrame{key: key, frame: frame}
 				held += len(frame)
 			}
 			pmu.Unlock()
-			if useRef {
+			var dbuf []byte // the delta to send, if any
+			var dbase [32]byte
+			if !useRef && ver >= 3 && hasPos && o.Lineage != nil {
+				if bk, bf, ok := o.Lineage.Get(cpos); ok && bk != key && o.Known.Has(bk) {
+					d := delta.Encode(bf, frame)
+					if len(d)+wire.Overhead+72 <= len(frame)*o.DeltaMaxPercent/100 {
+						pmu.Lock()
+						if held+len(frame) <= o.HoldMax {
+							seq++
+							pending[seq] = pendingFrame{key: key, frame: frame, base: bk, hasBase: true}
+							held += len(frame)
+							dbuf, dbase = d, bk
+						}
+						pmu.Unlock()
+					} else {
+						o.Stats.DeltaSkipped.Add(1)
+					}
+				}
+			}
+			if hasPos && o.Lineage != nil {
+				o.Lineage.Put(cpos, key, frame)
+			}
+			switch {
+			case useRef:
 				o.Stats.Refs.Add(1)
 				o.Stats.RefBytes.Add(uint64(len(frame)))
-				batch = wire.AppendRefItem(batch, key, len(frame))
+				if slot, ok := lookupSlot(slots, key); ok {
+					o.Stats.ShortRefs.Add(1)
+					o.Stats.ShortRefBytes.Add(uint64(len(frame)))
+					batch = wire.AppendShortRefItem(batch, slot, [4]byte(key[:4]))
+				} else {
+					batch = wire.AppendRefItem(batch, key, len(frame))
+					if slots != nil {
+						slots.add(key, len(frame))
+					}
+				}
 				batchRefs++
 				batchRefBytes += len(frame)
-			} else {
+			case dbuf != nil:
+				if err := flush(); err != nil { // the delta takes this seq
+					err2 = err
+					continue
+				}
+				o.Stats.Deltas.Add(1)
+				o.Stats.DeltaFrameBytes.Add(uint64(len(frame)))
+				o.Stats.DeltaWireBytes.Add(uint64(len(dbuf)))
+				slots.add(key, len(frame))
+				err2 = w.Send(wire.TDelta, wire.DeltaHeader(seq, key, dbase), dbuf)
+				continue
+			default:
 				if err := flush(); err != nil { // DATA takes the next seq
 					err2 = err
-					break
+					continue
 				}
 				seq++
 				o.Stats.Datas.Add(1)
 				o.Stats.DataBytes.Add(uint64(len(frame)))
+				if slots != nil {
+					slots.add(key, len(frame))
+				}
 				err2 = w.Send(wire.TData, wire.DataHeader(seq, key), frame)
 				continue
 			}
@@ -497,8 +584,10 @@ func (o *Origin) handle(tc net.Conn) {
 }
 
 type pendingFrame struct {
-	key   [32]byte
-	frame []byte
+	key     [32]byte
+	frame   []byte
+	base    [32]byte // the delta's base (hasBase)
+	hasBase bool
 }
 
 // firstFrame returns the first complete frame of b, if any.
@@ -560,4 +649,11 @@ func readFrameKeep(br *bufio.Reader, tr *mc.Tracker) ([]byte, error) {
 
 func isClosedErr(err error) bool {
 	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF)
+}
+
+func lookupSlot(t *slotTable, key [32]byte) (uint64, bool) {
+	if t == nil {
+		return 0, false
+	}
+	return t.lookup(key)
 }
