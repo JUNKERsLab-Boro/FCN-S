@@ -69,7 +69,7 @@ const (
 )
 
 // L1Slots is the size of the per-connection short-reference table (v3).
-const L1Slots = 4096
+const L1Slots = 1024
 
 // Batch item kinds.
 const (

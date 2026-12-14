@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,7 +15,17 @@ func deltaScript(version int) serverScript {
 	return serverScript{delta: true, chunks: [][3]int{{0, 0, version}, {1, 0, version}, {0, 1, version}, {1, 1, version}}}
 }
 
-func settle() { time.Sleep(60 * time.Millisecond) } // STORED reaches the origin
+// waitKnown waits until the origin has learned n more objects (STORED reached it).
+func (r *rig) waitKnown(n int) {
+	r.t.Helper()
+	end := time.Now().Add(5 * time.Second)
+	for r.origin.Known.Len() < n {
+		if time.Now().After(end) {
+			r.t.Fatalf("origin knows %d objects, want %d", r.origin.Known.Len(), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
 
 // A chunk that changed only in its tail is sent as a delta, rebuilt exactly,
 // and costs far less than the full packet.
@@ -22,7 +33,7 @@ func TestDeltaForChangedChunk(t *testing.T) {
 	r := newRig(t)
 	r.srv.setScript(deltaScript(1))
 	r.mustExact(r.login())
-	settle()
+	r.waitKnown(4)
 	r.srv.setScript(deltaScript(2))
 	r.mustExact(r.login())
 	o, g := &r.origin.Stats, &r.gw.Stats
@@ -32,7 +43,7 @@ func TestDeltaForChangedChunk(t *testing.T) {
 	if w, f := o.DeltaWireBytes.Load(), o.DeltaFrameBytes.Load(); w*5 > f {
 		t.Fatalf("delta wire %d for %d frame bytes: not small", w, f)
 	}
-	settle()
+	r.waitKnown(8)
 	r.mustExact(r.login()) // the rebuilt packets were stored: now plain references
 	if o.Refs.Load() != 4 {
 		t.Fatalf("refs after delta: %d", o.Refs.Load())
@@ -45,7 +56,7 @@ func TestDeltaBaseMissing(t *testing.T) {
 	r := newRig(t)
 	r.srv.setScript(deltaScript(1))
 	r.mustExact(r.login())
-	settle()
+	r.waitKnown(4)
 	for _, c := range deltaScript(1).chunks {
 		r.store.Delete(store.KeyOf(packet(true, 0x2c, chunkFieldsTail(c[0], c[1], c[2]))))
 	}
@@ -55,7 +66,7 @@ func TestDeltaBaseMissing(t *testing.T) {
 	if g.DeltaFails.Load() != 4 || o.Wants.Load() != 4 || o.DeltaWants.Load() != 4 {
 		t.Fatalf("fails %d wants %d deltaWants %d", g.DeltaFails.Load(), o.Wants.Load(), o.DeltaWants.Load())
 	}
-	settle()
+	r.waitKnown(4)
 	r.srv.setScript(deltaScript(3))
 	r.mustExact(r.login()) // the next version works again
 }
@@ -66,11 +77,12 @@ func TestShortReferenceSameConnection(t *testing.T) {
 	sc := serverScript{chunks: [][3]int{{0, 0, 1}, {1, 0, 1}, {0, 0, 1}, {1, 0, 1}, {0, 0, 1}}}
 	r.srv.setScript(sc)
 	r.mustExact(r.login())
-	settle()
-	r.mustExact(r.login())
+	r.waitKnown(2)
 	o, g := &r.origin.Stats, &r.gw.Stats
-	if o.Refs.Load() != 5 || o.ShortRefs.Load() != 3 || g.ShortHits.Load() != 3 || g.ShortMisses.Load() != 0 || g.RefMisses.Load() != 0 {
-		t.Fatalf("refs %d short %d hits %d misses %d refmisses %d", o.Refs.Load(), o.ShortRefs.Load(), g.ShortHits.Load(), g.ShortMisses.Load(), g.RefMisses.Load())
+	refs0, short0, hits0 := o.Refs.Load(), o.ShortRefs.Load(), g.ShortHits.Load() // the cold login may already use some
+	r.mustExact(r.login())
+	if o.Refs.Load()-refs0 != 5 || o.ShortRefs.Load()-short0 != 3 || g.ShortHits.Load()-hits0 != 3 || g.ShortMisses.Load() != 0 || g.RefMisses.Load() != 0 {
+		t.Fatalf("refs %d short %d hits %d misses %d refmisses %d", o.Refs.Load()-refs0, o.ShortRefs.Load()-short0, g.ShortHits.Load()-hits0, g.ShortMisses.Load(), g.RefMisses.Load())
 	}
 	if o.ShortRefBytes.Load() == 0 || false {
 		t.Logf("short ref bytes %d", o.ShortRefBytes.Load())
@@ -89,7 +101,11 @@ func TestShortReferenceSlotWrap(t *testing.T) {
 	}
 	r.srv.setScript(serverScript{chunks: cs})
 	r.mustExact(r.login())
-	settle()
+	distinct := map[[3]int]bool{}
+	for _, c := range cs {
+		distinct[c] = true
+	}
+	r.waitKnown(len(distinct))
 	r.mustExact(r.login())
 	g := &r.gw.Stats
 	if g.RefMisses.Load() != 0 || g.ShortMisses.Load() != 0 {
@@ -103,19 +119,14 @@ func TestShortReferenceSlotWrap(t *testing.T) {
 // A v2 peer on either side: no deltas, no short references, exact bytes.
 func TestOlderPeerStillWorks(t *testing.T) {
 	for _, c := range []struct{ gw, or int }{{2, 3}, {3, 2}, {2, 2}} {
-		r := newRig(t)
-		r.stopGateway()
-		r.stopOrigin()
+		r := &rig{t: t, srv: newFakeServer(t), cacheDir: filepath.Join(t.TempDir(), "cache"), knownF: filepath.Join(t.TempDir(), "known.fcsk"), gwVer: c.gw, orVer: c.or}
 		r.startOrigin()
-		r.origin.MaxVersion = 0 // set before use below
-		r.stopOrigin()
-		r.origin = nil
-		r.startOriginV(c.or)
-		r.startGatewayV(c.gw)
+		r.startGateway()
+		t.Cleanup(func() { r.stopGateway(); r.stopOrigin() })
 		sc := serverScript{delta: true, chunks: [][3]int{{0, 0, 1}, {1, 0, 1}, {0, 0, 1}}}
 		r.srv.setScript(sc)
 		r.mustExact(r.login())
-		settle()
+		r.waitKnown(2)
 		r.mustExact(r.login())
 		sc.chunks = [][3]int{{0, 0, 2}, {1, 0, 2}, {0, 0, 2}}
 		r.srv.setScript(sc)
@@ -128,21 +139,6 @@ func TestOlderPeerStillWorks(t *testing.T) {
 			t.Fatalf("%v: no references at all", c)
 		}
 	}
-}
-
-func (r *rig) startOriginV(v int) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	r.originLn = ln
-	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 1000), MaxVersion: v}
-	go r.origin.Serve(ln)
-}
-
-func (r *rig) startGatewayV(v int) {
-	r.startGateway()
-	r.gw.MaxVersion = v
 }
 
 // ---------- a hostile or confused origin ----------

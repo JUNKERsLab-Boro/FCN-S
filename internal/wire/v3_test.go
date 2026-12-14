@@ -47,14 +47,14 @@ func TestShortRefBatch(t *testing.T) {
 	k[0] = 9
 	b := []byte{0, 0, 0, 0, 0, 0, 0, 5} // first seq 5
 	b = AppendRawItem(b, []byte("abc"))
-	b = AppendShortRefItem(b, 4095, [4]byte{1, 2, 3, 4})
+	b = AppendShortRefItem(b, L1Slots-1, [4]byte{1, 2, 3, 4})
 	b = AppendRefItem(b, k, 700)
 	b = AppendShortRefItem(b, 0, [4]byte{})
 	items, err := ParseBatchV(b, 1<<20, 3)
 	if err != nil || len(items) != 4 {
 		t.Fatalf("%v %d", err, len(items))
 	}
-	if !items[1].Short || items[1].Slot != 4095 || items[1].Seq != 5 || items[1].Tag != [4]byte{1, 2, 3, 4} {
+	if !items[1].Short || items[1].Slot != L1Slots-1 || items[1].Seq != 5 || items[1].Tag != [4]byte{1, 2, 3, 4} {
 		t.Fatalf("%+v", items[1])
 	}
 	if items[2].Short || items[2].Seq != 6 || items[2].N != 700 || items[2].Key != k {

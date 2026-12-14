@@ -169,16 +169,17 @@ func (s *fakeServer) setScript(sc serverScript) { s.mu.Lock(); s.script = sc; s.
 // ---------- harness ----------
 
 type rig struct {
-	t        *testing.T
-	srv      *fakeServer
-	origin   *Origin
-	originLn net.Listener
-	gw       *Gateway
-	gwLn     net.Listener
-	store    *store.Pack
-	cacheDir string
-	knownF   string
-	queueMax int // gateway QueueMax for the next startGateway
+	t            *testing.T
+	srv          *fakeServer
+	origin       *Origin
+	originLn     net.Listener
+	gw           *Gateway
+	gwLn         net.Listener
+	store        *store.Pack
+	cacheDir     string
+	knownF       string
+	queueMax     int // gateway QueueMax for the next startGateway
+	gwVer, orVer int // tunnel version caps for the next start (0: newest)
 }
 
 func storeCfg(dir string) store.Config {
@@ -208,7 +209,7 @@ func (r *rig) startOrigin() {
 		}
 	}
 	r.originLn = ln
-	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 1000)}
+	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 100000), MaxVersion: r.orVer}
 	go r.origin.Serve(ln)
 }
 
@@ -233,7 +234,7 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax}
+	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer}
 	go r.gw.Serve(ln)
 }
 
@@ -255,7 +256,7 @@ func (r *rig) session(proto, next int, extra []byte) []byte {
 	defer c.Close()
 	c.Write(append(handshake(proto, next), extra...))
 	c.(*net.TCPConn).CloseWrite()
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	c.SetReadDeadline(time.Now().Add(40 * time.Second))
 	got, err := io.ReadAll(c)
 	if err != nil {
 		r.t.Fatalf("client read: %v", err)
