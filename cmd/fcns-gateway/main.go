@@ -61,14 +61,15 @@ func run(path string) error {
 	}
 	g := &relay.Gateway{OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
 		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger, MaxVersion: gc.MaxVersion,
-		DownlinkRate: int64(gc.DownlinkRate), DownlinkQueue: int(gc.DownlinkQueue)}
+		DownlinkRate: int64(gc.DownlinkRate), DownlinkQueue: int(gc.DownlinkQueue),
+		DownlinkAuto: gc.DownlinkAuto, DownlinkMin: int64(gc.DownlinkMin), DownlinkMax: int64(gc.DownlinkMax), DownlinkTotal: int64(gc.DownlinkTotal)}
 	statsdump.Install(logger, func() any {
 		gs, cs := &g.Stats, st.Stats()
 		m := map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),
 			"RefMisses": gs.RefMisses.Load(), "Datas": gs.Datas.Load(), "DataBytes": gs.DataBytes.Load(), "Stored": gs.Stored.Load(),
 			"StoreErrors": gs.StoreErrors.Load(), "Corrupt": gs.Corrupt.Load(), "ToClient": gs.ToClient.Load(),
 			"FromClient": gs.FromClient.Load(), "Deltas": gs.Deltas.Load(), "DeltaBytes": gs.DeltaBytes.Load(), "DeltaFails": gs.DeltaFails.Load(),
-			"PacketDeltas": gs.PacketDeltas.Load(), "PrioWrites": gs.PrioWrites.Load(), "L2Hits": gs.L2Hits.Load(), "L3Hits": gs.L3Hits.Load(), "ShortHits": gs.ShortHits.Load(), "ShortMisses": gs.ShortMisses.Load(), "ProcN": gs.Proc.Count(),
+			"PacketDeltas": gs.PacketDeltas.Load(), "PrioWrites": gs.PrioWrites.Load(), "Probes": gs.Probes.Load(), "ProbeReplies": gs.ProbeReplies.Load(), "RateDecreases": gs.RateDecreases.Load(), "RateIncreases": gs.RateIncreases.Load(), "ProbeRTTp50us": uint64(gs.ProbeRTT.Quantile(0.5) / time.Microsecond), "ProbeRTTp99us": uint64(gs.ProbeRTT.Quantile(0.99) / time.Microsecond), "L2Hits": gs.L2Hits.Load(), "L3Hits": gs.L3Hits.Load(), "ShortHits": gs.ShortHits.Load(), "ShortMisses": gs.ShortMisses.Load(), "ProcN": gs.Proc.Count(),
 			"ProcP50us": uint64(gs.Proc.Quantile(0.5) / time.Microsecond), "ProcP99us": uint64(gs.Proc.Quantile(0.99) / time.Microsecond),
 			"ProcP999us": uint64(gs.Proc.Quantile(0.999) / time.Microsecond), "ProcMaxus": uint64(gs.Proc.Max() / time.Microsecond), "CacheObjects": uint64(cs.Objects), "CacheDiskBytes": uint64(cs.DiskBytes)}
 

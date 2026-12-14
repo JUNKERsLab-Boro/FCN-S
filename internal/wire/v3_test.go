@@ -104,3 +104,18 @@ func TestPrioItem(t *testing.T) {
 		t.Fatal("truncated prio item accepted")
 	}
 }
+
+func TestProbePayload(t *testing.T) {
+	for _, th := range []int{-1, 0, 256} {
+		a, b, c, err := ParseProbe(ProbePayload(59, 44, th))
+		if err != nil || a != 59 || b != 44 || c != th {
+			t.Fatalf("%d %d %d %v", a, b, c, err)
+		}
+	}
+	if _, _, _, err := ParseProbe([]byte{59, 44, 0}); err == nil {
+		t.Fatal("short probe accepted")
+	}
+	if _, _, _, err := ParseProbe(append(ProbePayload(59, 44, 1), 0)); err == nil {
+		t.Fatal("long probe accepted")
+	}
+}

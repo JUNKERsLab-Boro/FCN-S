@@ -44,6 +44,16 @@ type Gateway struct {
 	// gateway should pull the join burst out of the tunnel at once, so that a Keep Alive
 	// arriving behind it is not stuck in the tunnel's buffers but can overtake in this queue).
 	DownlinkQueue int
+	// DownlinkAuto paces each player to what its line sustains: the gateway sends Ping
+	// packets to the player, measures the round trips from the Pong answers and
+	// adapts the rate (DownlinkRate, if set, is the starting rate). DownlinkMin and
+	// DownlinkMax bound it (defaults 20 KiB/s and 64 MiB/s; at the maximum pacing
+	// switches off). DownlinkTotal, if set, is shared equally among the players that
+	// have bulk queued.
+	DownlinkAuto             bool
+	DownlinkMin, DownlinkMax int64
+	DownlinkTotal            int64
+	governor                 *Governor
 
 	Stats GatewayStats
 
@@ -68,6 +78,9 @@ type GatewayStats struct {
 	PacketDeltas                   atomic.Uint64 // of those, rebuilt from the uncompressed packet
 	ShortHits, ShortMisses         atomic.Uint64 // L1 references answered / not resolvable
 	PrioWrites                     atomic.Uint64 // keep alives written ahead of queued bulk
+	Probes, ProbeReplies           atomic.Uint64 // line probes sent / answered
+	RateDecreases, RateIncreases   atomic.Uint64
+	ProbeRTT                       LatHist // probe round trips
 	// Proc is the time from a tunnel message being read to its bytes having
 	// been written to the player's connection (store lookup, delta rebuild).
 	Proc LatHist
@@ -107,6 +120,18 @@ func (g *Gateway) defaults() {
 	}
 	if g.MaxVersion <= 0 || g.MaxVersion > wire.Version {
 		g.MaxVersion = wire.Version
+	}
+	if g.DownlinkAuto && g.DownlinkRate <= 0 {
+		g.DownlinkRate = 100 << 10
+	}
+	if g.DownlinkMin <= 0 {
+		g.DownlinkMin = 20 << 10
+	}
+	if g.DownlinkMax <= 0 {
+		g.DownlinkMax = 64 << 20
+	}
+	if g.DownlinkTotal > 0 && g.governor == nil {
+		g.governor = &Governor{Total: float64(g.DownlinkTotal)}
 	}
 	if g.DownlinkQueue <= 0 {
 		g.DownlinkQueue = 16 << 20
@@ -259,6 +284,73 @@ func (g *Gateway) handle(cc net.Conn) {
 		})
 	}
 
+	var pacer *Pacer
+	if g.DownlinkRate > 0 {
+		pacer = NewPacer(cc, float64(g.DownlinkRate), g.DownlinkQueue)
+		stopPacer = pacer.Abort
+		if g.governor != nil {
+			pacer.SetGovernor(g.governor)
+		}
+	}
+	var filter *serverFilter
+	var ctl *rateControl
+	if pacer != nil && g.DownlinkAuto && ver >= 3 {
+		filter = &serverFilter{}
+		ctl = newRateControl(float64(g.DownlinkRate), float64(g.DownlinkMin), float64(g.DownlinkMax))
+	}
+	var probeSent sync.Map // probe number -> time
+	var probeN atomic.Uint32
+	probeStop := make(chan struct{})
+	defer close(probeStop)
+	startProbes := func(ping, pong, threshold int) {
+		if filter == nil || threshold == 0 { // threshold 0 would need compressed Pings
+			return
+		}
+		filter.arm(pong, threshold)
+		go func() {
+			t := time.NewTicker(250 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-probeStop:
+					return
+				case <-t.C:
+				}
+				n := probeN.Add(1)
+				probeSent.Store(n&0xFFFFF, probeRec{time.Now(), pacer.Written()})
+				g.Stats.Probes.Add(1)
+				var oldest time.Duration
+				probeSent.Range(func(_, v any) bool {
+					if a := time.Since(v.(probeRec).at); a > oldest {
+						oldest = a
+					}
+					return true
+				})
+				pacer.SetRate(ctl.Tick(time.Now(), oldest, pacer.Written()))
+				if pacer.WritePrio(pingFrame(ping, threshold, n)) != nil {
+					return
+				}
+			}
+		}()
+	}
+	onPong := func(id uint32) {
+		v, ok := probeSent.LoadAndDelete(id & 0xFFFFF)
+		if !ok {
+			return
+		}
+		rec := v.(probeRec)
+		rtt := time.Since(rec.at)
+		g.Stats.ProbeReplies.Add(1)
+		g.Stats.ProbeRTT.Observe(rtt)
+		before := ctl.Rate()
+		after := ctl.Sample(time.Now(), rtt, pacer.Written(), rec.written)
+		pacer.SetRate(after)
+		if after != 0 && (before == 0 || after < before) {
+			g.Stats.RateDecreases.Add(1)
+		} else if after == 0 || after > before {
+			g.Stats.RateIncreases.Add(1)
+		}
+	}
 	// client -> tunnel
 	upDone := make(chan struct{})
 	go func() {
@@ -268,7 +360,11 @@ func (g *Gateway) handle(cc net.Conn) {
 			n, err := cc.Read(buf)
 			if n > 0 {
 				g.Stats.FromClient.Add(uint64(n))
-				if w.Send(wire.TRaw, buf[:n]) != nil {
+				out := buf[:n]
+				if filter != nil {
+					out = filter.Filter(out, onPong)
+				}
+				if len(out) > 0 && w.Send(wire.TRaw, out) != nil {
 					stop()
 					return
 				}
@@ -317,11 +413,6 @@ func (g *Gateway) handle(cc net.Conn) {
 		ackSeq = seq
 		ackN++
 		ackBytes += n
-	}
-	var pacer *Pacer
-	if g.DownlinkRate > 0 {
-		pacer = NewPacer(cc, float64(g.DownlinkRate), g.DownlinkQueue)
-		stopPacer = pacer.Abort
 	}
 	write := func(b []byte) error {
 		g.Stats.ToClient.Add(uint64(len(b)))
@@ -455,6 +546,16 @@ func (g *Gateway) handle(cc net.Conn) {
 				g.Stats.StoreErrors.Add(1)
 			}
 			ack(seq, len(body))
+			return false, nil
+		case wire.TProbe:
+			if ver < 3 {
+				return false, wire.ErrProtocol
+			}
+			ping, pong, th, err := wire.ParseProbe(p)
+			if err != nil {
+				return false, err
+			}
+			startProbes(ping, pong, th)
 			return false, nil
 		case wire.TDelta:
 			if ver < 3 {
@@ -633,4 +734,9 @@ func rebuildChunk(base []byte, mode byte, d []byte, key [32]byte) []byte {
 		return nil
 	}
 	return out
+}
+
+type probeRec struct {
+	at      time.Time
+	written uint64
 }

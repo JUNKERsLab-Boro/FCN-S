@@ -35,6 +35,7 @@ type versionIDs struct {
 	startConfigure int // play: Start Configuration
 	configFinish   int // configuration: Finish Configuration
 	keepAlive      int // play: Keep Alive (clientbound); -1: not known for this version, never prioritised
+	ping, pong     int // play: Ping (clientbound) and Pong (serverbound), for the gateway's line probes; -1: not known
 }
 
 // supported lists the client protocol versions the tracker understands (1.20.2 to 26.1.x).
@@ -43,18 +44,18 @@ type versionIDs struct {
 // Other versions reach the origin when ViaVersion on the Paper server translates for older/newer clients;
 // the stream then uses the client's protocol. Anything not listed (for example 776/777) stays passthrough.
 var supported = map[int]versionIDs{
-	764: {0x25, 0x65, 0x02, 0x24}, // 1.20.2
-	765: {0x25, 0x67, 0x02, 0x24}, // 1.20.3 / 1.20.4
-	766: {0x27, 0x69, 0x03, 0x26}, // 1.20.5 / 1.20.6
-	767: {0x27, 0x69, 0x03, 0x26}, // 1.21 / 1.21.1
-	768: {0x28, 0x70, 0x03, 0x27}, // 1.21.2 / 1.21.3
-	769: {0x28, 0x70, 0x03, 0x27}, // 1.21.4
-	770: {0x27, 0x6f, 0x03, 0x26}, // 1.21.5
-	771: {0x27, 0x6f, 0x03, 0x26}, // 1.21.6
-	772: {0x27, 0x6f, 0x03, 0x26}, // 1.21.7 / 1.21.8
-	773: {0x2c, 0x74, 0x03, 0x2b}, // 1.21.9 / 1.21.10
-	774: {0x2c, 0x74, 0x03, 0x2b}, // 1.21.11
-	775: {0x2d, 0x76, 0x03, -1},   // 26.1.x
+	764: {0x25, 0x65, 0x02, 0x24, 51, 35}, // 1.20.2
+	765: {0x25, 0x67, 0x02, 0x24, 51, 36}, // 1.20.3 / 1.20.4
+	766: {0x27, 0x69, 0x03, 0x26, 53, 39}, // 1.20.5 / 1.20.6
+	767: {0x27, 0x69, 0x03, 0x26, 53, 39}, // 1.21 / 1.21.1
+	768: {0x28, 0x70, 0x03, 0x27, 55, 41}, // 1.21.2 / 1.21.3
+	769: {0x28, 0x70, 0x03, 0x27, 55, 43}, // 1.21.4
+	770: {0x27, 0x6f, 0x03, 0x26, 54, 43}, // 1.21.5
+	771: {0x27, 0x6f, 0x03, 0x26, 54, 44}, // 1.21.6
+	772: {0x27, 0x6f, 0x03, 0x26, 54, 44}, // 1.21.7 / 1.21.8
+	773: {0x2c, 0x74, 0x03, 0x2b, 59, 44}, // 1.21.9 / 1.21.10
+	774: {0x2c, 0x74, 0x03, 0x2b, 59, 44}, // 1.21.11
+	775: {0x2d, 0x76, 0x03, -1, -1, -1},   // 26.1.x
 }
 
 // Supported reports whether connections speaking this client protocol are tracked.
@@ -165,17 +166,19 @@ const (
 
 // Tracker follows the server->client stream of one connection.
 type Tracker struct {
-	st         state
-	compressed bool
-	ids        versionIDs
-	zr         io.ReadCloser
-	head       [24]byte
-	pkt        []byte // the last compressed frame's whole packet, if it was inflated (libdeflate builds); valid until the next Frame
-	buf        []byte // storage for pkt
-	headN      int    // bytes of the last packet's (inflated) start kept in head
-	Reason     string // why caching was turned off, if it was
-	lastChunk  bool   // last Frame() saw Chunk Data (diagnostics)
-	lastKeep   bool   // last Frame() saw a play Keep Alive
+	st          state
+	compressed  bool
+	threshold   int // compression threshold (when compressed)
+	ids         versionIDs
+	zr          io.ReadCloser
+	head        [24]byte
+	pkt         []byte // the last compressed frame's whole packet, if it was inflated (libdeflate builds); valid until the next Frame
+	buf         []byte // storage for pkt
+	headN       int    // bytes of the last packet's (inflated) start kept in head
+	Reason      string // why caching was turned off, if it was
+	lastChunk   bool   // last Frame() saw Chunk Data (diagnostics)
+	lastKeep    bool   // last Frame() saw a play Keep Alive
+	enteredPlay bool   // last Frame() was the one that started the play state
 }
 
 // NewTracker starts from the client's handshake frame. Only a login to
@@ -268,6 +271,7 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 func (t *Tracker) Frame(frame []byte) bool {
 	t.lastChunk = false
 	t.lastKeep = false
+	t.enteredPlay = false
 	t.pkt = nil
 	if t.st == stOff {
 		return false
@@ -287,6 +291,7 @@ func (t *Tracker) Frame(frame []byte) bool {
 				return t.off("bad Set Compression")
 			}
 			t.compressed = th >= 0 // a negative threshold turns compression off
+			t.threshold = th
 		case idLoginSuccess:
 			t.st = stConfig
 		}
@@ -294,6 +299,7 @@ func (t *Tracker) Frame(frame []byte) bool {
 	case stConfig:
 		if id == t.ids.configFinish {
 			t.st = stPlay
+			t.enteredPlay = true
 		}
 		return false
 	case stPlay:
@@ -403,3 +409,21 @@ func (t *Tracker) IsKeepAlive() bool { return t.lastKeep }
 // call when it was inflated as a whole, else nil. It is overwritten by the next
 // Frame call.
 func (t *Tracker) Packet() []byte { return t.pkt }
+
+// EnteredPlay reports whether the last Frame() call was Finish Configuration,
+// after which the stream is in the play state.
+func (t *Tracker) EnteredPlay() bool { return t.enteredPlay }
+
+// Probe describes the packets the gateway may use to measure the player's line:
+// the clientbound Ping and serverbound Pong IDs of this protocol version and the
+// compression threshold (-1: none). ok is false if the version has none known.
+func (t *Tracker) Probe() (ping, pong, threshold int, ok bool) {
+	if t.ids.ping < 0 || t.ids.pong < 0 {
+		return 0, 0, 0, false
+	}
+	th := -1
+	if t.compressed {
+		th = t.threshold
+	}
+	return t.ids.ping, t.ids.pong, th, true
+}

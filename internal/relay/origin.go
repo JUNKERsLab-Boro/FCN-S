@@ -591,6 +591,18 @@ func (o *Origin) handle(tc net.Conn) {
 				addRaw(frame)
 			}
 		}
+		if ver >= 3 && tr.EnteredPlay() { // the gateway may now measure the player's line
+			if ping, pong, th, ok := tr.Probe(); ok {
+				if err := flush(); err != nil {
+					err2 = err
+					continue
+				}
+				if err := w.Send(wire.TProbe, wire.ProbePayload(ping, pong, th)); err != nil {
+					err2 = err
+					continue
+				}
+			}
+		}
 		o.Stats.Proc.Observe(time.Since(t0))
 		if isRef {
 			o.Stats.ProcRef.Observe(time.Since(t0))

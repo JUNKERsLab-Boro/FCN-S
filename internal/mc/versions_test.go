@@ -117,7 +117,7 @@ func TestUnsupportedAndStatusAreAlwaysPassthrough(t *testing.T) {
 
 // The table must keep the values FCN-S v1.0.0-rc1 shipped with for protocol 774.
 func TestProtocol774UnchangedFromRC1(t *testing.T) {
-	if supported[Protocol] != (versionIDs{0x2c, 0x74, 0x03, 0x2b}) {
+	if supported[Protocol] != (versionIDs{0x2c, 0x74, 0x03, 0x2b, 59, 44}) {
 		t.Fatalf("774 IDs changed: %+v", supported[Protocol])
 	}
 }
@@ -186,6 +186,29 @@ func TestKeepAliveDetected(t *testing.T) {
 			if tr.IsKeepAlive() {
 				t.Fatalf("protocol %d: chunk taken for a keep alive", proto)
 			}
+		}
+	}
+}
+
+func TestProbeInfo(t *testing.T) {
+	for proto, ids := range supported {
+		tr := NewTracker(handshake(proto, 2))
+		tr.Frame(frame(false, idLoginCompression, appendVarInt(nil, 256)))
+		tr.Frame(frame(true, idLoginSuccess, make([]byte, 20)))
+		if tr.EnteredPlay() {
+			t.Fatalf("protocol %d: play too early", proto)
+		}
+		tr.Frame(frame(true, ids.configFinish, nil))
+		if !tr.EnteredPlay() {
+			t.Fatalf("protocol %d: play not noticed", proto)
+		}
+		ping, pong, th, ok := tr.Probe()
+		if ok != (ids.ping >= 0) || (ok && (ping != ids.ping || pong != ids.pong || th != 256)) {
+			t.Fatalf("protocol %d: probe %d %d %d %v", proto, ping, pong, th, ok)
+		}
+		tr.Frame(frame(true, ids.chunk, chunkPayload()))
+		if tr.EnteredPlay() {
+			t.Fatalf("protocol %d: EnteredPlay stuck", proto)
 		}
 	}
 }

@@ -69,6 +69,12 @@ const (
 	// answered by WANT (then DATA) if the base is missing or the result does
 	// not hash to key.
 	TDelta = 9
+	// TProbe (v3), origin->gateway, once when the play state starts: ping ID
+	// uvarint | pong ID uvarint | compression threshold+1 u32 (0: none). It lets
+	// the gateway send Ping packets to the player and recognise the Pong answers
+	// (which it removes from the stream before the server sees them) to measure
+	// the line.
+	TProbe = 10
 )
 
 // TDelta modes.
@@ -484,4 +490,24 @@ func ParseDelta(p []byte) (seq uint64, key, base [32]byte, mode byte, d []byte, 
 	copy(key[:], p[8:40])
 	copy(base[:], p[40:72])
 	return binary.BigEndian.Uint64(p), key, base, p[72], p[73:], nil
+}
+
+// ProbePayload / ParseProbe build and read a TProbe payload.
+func ProbePayload(ping, pong, threshold int) []byte {
+	b := binary.AppendUvarint(nil, uint64(ping))
+	b = binary.AppendUvarint(b, uint64(pong))
+	return binary.BigEndian.AppendUint32(b, uint32(threshold+1))
+}
+
+func ParseProbe(p []byte) (ping, pong, threshold int, err error) {
+	a, n := binary.Uvarint(p)
+	if n <= 0 || a > 0x7f {
+		return 0, 0, 0, ErrProtocol
+	}
+	p = p[n:]
+	b, m := binary.Uvarint(p)
+	if m <= 0 || b > 0x7f || len(p) != m+4 {
+		return 0, 0, 0, ErrProtocol
+	}
+	return int(a), int(b), int(binary.BigEndian.Uint32(p[m:])) - 1, nil
 }

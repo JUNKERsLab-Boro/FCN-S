@@ -109,11 +109,12 @@ type serverScript struct {
 	loginExtra  int // size of a large Login Success (properties)
 	configExtra int // size of a large configuration packet (registry data)
 	chunks      [][3]int
-	tail        []byte   // raw bytes after play packets (garbage test)
-	delta       bool     // chunks are mostly incompressible with a version-dependent tail (delta tests)
-	keepalives  bool     // a play Keep Alive (774: 0x2b) after every chunk
-	after       [][3]int // chunks sent in the same connection 200 ms after the rest (STORED has arrived by then)
-	early       bool     // chunks differ between versions near the start, and are compressed like Paper does (libdeflate 6)
+	tail        []byte        // raw bytes after play packets (garbage test)
+	delta       bool          // chunks are mostly incompressible with a version-dependent tail (delta tests)
+	keepalives  bool          // a play Keep Alive (774: 0x2b) after every chunk
+	pause       time.Duration // how long to wait before the after chunks (default 200 ms)
+	after       [][3]int      // chunks sent in the same connection 200 ms after the rest (STORED has arrived by then)
+	early       bool          // chunks differ between versions near the start, and are compressed like Paper does (libdeflate 6)
 }
 
 func (s serverScript) chunkBytes(list [][3]int) []byte {
@@ -199,7 +200,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 				s.mu.Unlock()
 				if first, second := sc.parts(); len(sc.after) > 0 { // keep the connection open and send more later
 					c.Write(first)
-					time.Sleep(200 * time.Millisecond)
+					time.Sleep(max(sc.pause, 200*time.Millisecond))
 					c.Write(second)
 				} else {
 					c.Write(out)
@@ -230,8 +231,9 @@ type rig struct {
 	store        *store.Pack
 	cacheDir     string
 	knownF       string
-	queueMax     int   // gateway QueueMax for the next startGateway
-	gwVer, orVer int   // tunnel version caps for the next start (0: newest)
+	queueMax     int // gateway QueueMax for the next startGateway
+	gwVer, orVer int // tunnel version caps for the next start (0: newest)
+	gwAuto       bool
 	gwRate       int64 // gateway DownlinkRate for the next startGateway
 }
 
@@ -287,7 +289,7 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate}
+	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto}
 	go r.gw.Serve(ln)
 }
 

@@ -3,9 +3,40 @@ package relay
 import (
 	"errors"
 	"io"
+	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// Governor shares one downstream budget (bytes/s) among the paced players that
+// have bulk queued: each gets at most an equal share (and its own limit still
+// applies). Players with nothing queued do not count, so an idle player does
+// not hold bandwidth back from the others.
+type Governor struct {
+	Total  float64
+	mu     sync.Mutex
+	active map[*Pacer]struct{}
+}
+
+func (g *Governor) join(p *Pacer, busy bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.active == nil {
+		g.active = map[*Pacer]struct{}{}
+	}
+	if busy {
+		g.active[p] = struct{}{}
+	} else {
+		delete(g.active, p)
+	}
+}
+
+func (g *Governor) share() float64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Total / float64(max(len(g.active), 1))
+}
 
 // Pacer sits between the tunnel and the player's connection (the gateway
 // writes everything for one player through it). It does two things for a
@@ -22,8 +53,8 @@ import (
 // priority order still applies to what is queued).
 type Pacer struct {
 	w       io.Writer
-	rate    float64 // bytes per second; 0: unlimited
-	burst   int
+	rate    atomic.Uint64 // float64 bits: bytes per second; 0: unlimited
+	gov     *Governor
 	maxQ    int
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -35,7 +66,7 @@ type Pacer struct {
 	done    chan struct{}
 	allow   float64 // token bucket, bytes
 	stamp   time.Time
-	Written uint64 // bytes handed to w
+	written atomic.Uint64 // bytes handed to w
 }
 
 var errPacerClosed = errors.New("relay: pacer closed")
@@ -43,18 +74,43 @@ var errPacerClosed = errors.New("relay: pacer closed")
 // NewPacer starts a pacer writing to w. maxQueue bounds the queued bytes;
 // Write blocks beyond it (so the tunnel backs up, as it does without a pacer).
 func NewPacer(w io.Writer, rate float64, maxQueue int) *Pacer {
-	p := &Pacer{w: w, rate: rate, maxQ: maxQueue, done: make(chan struct{}), stamp: time.Now()}
+	p := &Pacer{w: w, maxQ: maxQueue, done: make(chan struct{}), stamp: time.Now()}
 	if p.maxQ <= 0 {
 		p.maxQ = 1 << 20
 	}
-	p.burst = int(rate / 20) // 50 ms
-	if p.burst < 4096 {
-		p.burst = 4096
-	}
-	p.allow = float64(p.burst)
+	p.SetRate(rate)
+	p.allow = float64(p.burstFor(rate))
 	p.cond = sync.NewCond(&p.mu)
 	go p.run()
 	return p
+}
+
+// SetRate changes the limit (bytes per second, 0: none); safe at any time.
+func (p *Pacer) SetRate(r float64) { p.rate.Store(math.Float64bits(r)) }
+
+// SetGovernor shares a total budget with other pacers (before the first Write).
+func (p *Pacer) SetGovernor(g *Governor) { p.gov = g }
+
+// Written is the number of bytes handed to the connection so far.
+func (p *Pacer) Written() uint64 { return p.written.Load() }
+
+// Backlog is the number of bytes queued.
+func (p *Pacer) Backlog() int { p.mu.Lock(); defer p.mu.Unlock(); return p.qBytes }
+
+func (p *Pacer) burstFor(rate float64) int {
+	b := int(rate / 20) // 50 ms
+	return min(max(b, 4096), 256<<10)
+}
+
+// effective is the rate in force now: the player's own limit, held down to an equal share of the total.
+func (p *Pacer) effective() float64 {
+	r := math.Float64frombits(p.rate.Load())
+	if p.gov != nil {
+		if sh := p.gov.share(); r == 0 || sh < r {
+			r = sh
+		}
+	}
+	return r
 }
 
 // Write queues b (whole frames) in order, blocking while the queue is full.
@@ -72,6 +128,9 @@ func (p *Pacer) Write(b []byte) error {
 	}
 	p.q = append(p.q, append([]byte(nil), b...))
 	p.qBytes += len(b)
+	if p.gov != nil {
+		p.gov.join(p, true)
+	}
 	p.cond.Broadcast()
 	return nil
 }
@@ -108,6 +167,9 @@ func (p *Pacer) Abort() {
 	p.mu.Lock()
 	p.closed, p.err = true, errPacerClosed
 	p.q, p.prio, p.qBytes = nil, nil, 0
+	if p.gov != nil {
+		p.gov.join(p, false)
+	}
 	p.cond.Broadcast()
 	p.mu.Unlock()
 }
@@ -143,6 +205,9 @@ func (p *Pacer) run() {
 		if !isPrio {
 			p.mu.Lock()
 			p.qBytes -= len(item)
+			if p.gov != nil && p.qBytes == 0 {
+				p.gov.join(p, false)
+			}
 			p.cond.Broadcast()
 			p.mu.Unlock()
 		}
@@ -152,29 +217,32 @@ func (p *Pacer) run() {
 // send writes one item, in slices when a rate is set (a priority item is
 // small and goes out whole, its bytes charged to the bucket).
 func (p *Pacer) send(item []byte, isPrio bool) error {
-	if p.rate <= 0 {
-		n, err := p.w.Write(item)
-		p.Written += uint64(n)
-		return err
-	}
 	for len(item) > 0 {
+		rate := p.effective()
+		if rate <= 0 { // no limit
+			n, err := p.w.Write(item)
+			p.written.Add(uint64(n))
+			return err
+		}
+		burst := p.burstFor(rate)
 		n := len(item)
-		if !isPrio && n > p.burst {
-			n = p.burst
+		if !isPrio && n > burst {
+			n = burst
 		}
 		now := time.Now()
-		p.allow += now.Sub(p.stamp).Seconds() * p.rate
+		p.allow += now.Sub(p.stamp).Seconds() * rate
 		p.stamp = now
-		if p.allow > float64(p.burst) {
-			p.allow = float64(p.burst)
+		if p.allow > float64(burst) {
+			p.allow = float64(burst)
 		}
 		if !isPrio && p.allow < float64(n) {
-			time.Sleep(time.Duration((float64(n) - p.allow) / p.rate * float64(time.Second)))
+			wait := time.Duration((float64(n) - p.allow) / rate * float64(time.Second))
+			time.Sleep(min(wait, 100*time.Millisecond)) // look at the rate again soon: it may have changed
 			continue
 		}
 		p.allow -= float64(n)
 		m, err := p.w.Write(item[:n])
-		p.Written += uint64(m)
+		p.written.Add(uint64(m))
 		if err != nil {
 			return err
 		}
