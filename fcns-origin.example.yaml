@@ -10,3 +10,8 @@ origin:
   min_chunk: 256
   idle_timeout: 90s
   handshake_timeout: 10s
+  # tunnel v3 (next generation). All optional; the defaults are shown.
+  delta: true                      # send a changed chunk as the difference to its previous packet
+  lineage_bytes: 32MiB             # RAM for those previous packets (the most you can lose: deltas fall back to full packets)
+  delta_max_percent: 85            # a delta must be at most this share of the full packet
+  max_version: 0                   # 0: newest tunnel version; 2 pins the older protocol (rollback aid)

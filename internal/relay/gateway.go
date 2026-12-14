@@ -40,7 +40,9 @@ type Gateway struct {
 	// to that many bytes per second and lets Keep Alives overtake queued bulk
 	// (see Pacer). 0 (default): off, bytes are written as they arrive.
 	DownlinkRate int64
-	// DownlinkQueue bounds the bytes queued per player when pacing (default 1 MiB).
+	// DownlinkQueue bounds the bytes queued per player when pacing (default 16 MiB: the
+	// gateway should pull the join burst out of the tunnel at once, so that a Keep Alive
+	// arriving behind it is not stuck in the tunnel's buffers but can overtake in this queue).
 	DownlinkQueue int
 
 	Stats GatewayStats
@@ -102,6 +104,9 @@ func (g *Gateway) defaults() {
 	}
 	if g.MaxVersion <= 0 || g.MaxVersion > wire.Version {
 		g.MaxVersion = wire.Version
+	}
+	if g.DownlinkQueue <= 0 {
+		g.DownlinkQueue = 16 << 20
 	}
 	if g.Logger == nil {
 		g.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))

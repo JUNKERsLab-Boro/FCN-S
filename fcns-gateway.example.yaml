@@ -7,6 +7,11 @@ gateway:
   queue_max: 8MiB                  # per connection, while waiting for a missing object
   idle_timeout: 90s
   handshake_timeout: 10s
+  max_version: 0                   # 0: newest tunnel version; 2 pins the older protocol (rollback aid)
+  # Per-player downstream pacing and Keep Alive priority (off by default). Only for a player whose
+  # line is slow or lossy; a fixed rate is a cap for every player (see docs/NEXTGEN.md).
+  downlink_rate: 0                 # bytes per second per player, 0 = off (example: 400KiB)
+  downlink_queue: 16MiB            # bytes queued per paced player
 cache:
   dir: "/var/lib/fcns/cache"
   max_bytes: 2GiB
