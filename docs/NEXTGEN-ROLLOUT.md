@@ -50,7 +50,7 @@ Switches that do not need a rollout: `delta: false` (Origin) and `downlink_auto:
 
 What was verified against a real Minekube Gate (v0.84.4, forwarding `none`) and a real Paper 1.21.11:
 
-- The probe Ping (id `0x46......`) and its Pong pass through Gate unchanged in both directions (235 of 236 probes answered in one run, the last was still in flight).
+- The probe Ping (id `0x46......`) and its Pong pass through Gate unchanged in both directions (116 of 117 and 14,381 of 14,387 probes answered; the rest were in flight).
 - Every other play packet reaches the client with identical bytes and in the same order; Keep Alive is the only packet that is moved forward (by design). Gate itself rewrites 3 packets per join (`clear_titles`, `server_data`, `declare_commands`), which is why the counts differ by a handful.
 - On a clean line nothing is throttled (0 rate decreases).
 
@@ -62,4 +62,4 @@ Not verified: Velocity modern forwarding (production Gate) with pacing on; playe
 
 - Production Gate version and config are unknown to this branch; the test used v0.84.4.
 - Origin Pod recreation time on production has not been measured.
-- Bedrock ICE disconnects are not caused by this work; see NEXTGEN.md section 8.
+- Bedrock ICE disconnects are not caused by this work; see NEXTGEN.md section 8.4.

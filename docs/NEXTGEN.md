@@ -197,7 +197,7 @@ diff (Keep Alive and the Gateway's own probe Pings are left out because they are
 | 1 Mbit, 32 ms | 3.65 s | 1.43 s | 49 decreases / 130 increases |
 | 13% loss, 32 ms | 4.71 s | 2.27 s | on: 36% fewer packets delivered in the same 90 s (bulk is held back) |
 
-Packet order: in all 8 runs with the tee, the packets that reach the client are the Paper packets in the same order. Differences are only (a) Gate's own rewrite of 3 packets per
+Packet order: in all 6 comparisons made with Keep Alive left out (1 Mbit off/on, 13% loss off/on, the two 30-minute players), the packets that reach the client are the Paper packets in the same order. (Two earlier comparisons that still counted Keep Alive reported a violation caused only by Keep Alive moving forward; the 5 Mbit and clean-line runs were not compared packet by packet.) Differences are only (a) Gate's own rewrite of 3 packets per
 join (`clear_titles`, `server_data`, `declare_commands`) and (b) the tail still in flight when the client left. Keep Alive is the one packet moved forward by design.
 Chunk packets: 13 of 329 chunk packets differ between two joins even without FCN-S (Paper itself), so exact chunk equality was checked on the packet stream above, not by comparing two joins.
 
