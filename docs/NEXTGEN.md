@@ -153,7 +153,7 @@ behind). Not measured: a real line, a live Gate/nginx, Bedrock players on the sa
 
 Findings:
 - Production Geyser runs `transport: both`: RakNet on UDP 19132 (NodePort 30054) and **NetherNet (WebRTC: ICE + DTLS + SCTP) on UDP 19133**
-  (NodePort 30055, advertised as 160.251.213.36:30055), plus built-in signaling on TCP 19132. The disconnect log lines `juice: Lost connectivity`
+  (NodePort 30055, advertised as the VPS public address on port 30055), plus built-in signaling on TCP 19132. The disconnect log lines `juice: Lost connectivity`
   (libdatachannel) that coincide with `CONNECTION_LOST` are WebRTC ICE connectivity losses, i.e. a **NetherNet** problem (ICE consent checks unanswered for ~30 s),
   not RakNet time-outs. In 72 h: 8 `CONNECTION_LOST`, 7 ICE `Lost connectivity`, 10 ICE `Send failed, errno=101` (an unreachable candidate address, harmless noise).
 - RakNet MTU, measured against a Geyser with the production settings (OpenConnectionRequest1 of 576-1472 bytes): Geyser answers with
@@ -167,3 +167,53 @@ Findings:
 - Recommendations (not applied): watch the ICE state (log `Lost connectivity` with player and time); for WebRTC check that the VPS nginx UDP proxy
   keeps one upstream socket per client for the whole session (`proxy_timeout 1h` is set; `proxy_responses` unset) and that port 30055 is not also used by
   another stream; capture UDP 30055 on the VPS (needs root) around a loss to see whether STUN consent replies stop.
+
+
+## 8. F9D3: final verification (2026-12-15, isolated k3s only, production unchanged)
+
+Setup: Paper 1.21.11 build 133 (sha256 checked), Minekube Gate v0.84.4 (release checksum checked, forwarding `none`),
+the two FCN-S binaries built static with libdeflate, mineflayer 4 as the client. Chain: client -> `tc netem/tbf` -> Gate -> FCN-S Gateway -> Origin -> a recording
+tee -> Paper. The tee hashes every play packet leaving Paper; the client hashes every play packet it receives; the two sequences are aligned with a longest-common-subsequence
+diff (Keep Alive and the Gateway's own probe Pings are left out because they are allowed to move or are added).
+
+### 8.1 Origin with 500m CPU (6 busy loops pinned to the same 2 cores as Origin and Gateway, replay of 527 real chunk frames x 21 sessions)
+
+| Origin CPU request | per-frame p50 | p95 | p99 | max | runs |
+|---|---|---|---|---|---|
+| 500m, no busy loops | 192 us | 640 us | 1.0 ms | 7.8 ms | 1 |
+| 50m, with loops | 160-192 us | 1.0-1.5 ms | 4.1 / 5.1 / 7.2 ms | 15.7-21.5 ms | 3 |
+| 500m, with loops | 160 us | 0.77 ms | 3.6 / 3.6 ms | 5.9 / 7.3 ms | 2 |
+| 1000m, with loops | 160 us | 0.64-0.77 ms | 3.1 / 2.6 ms | 7.1 / 8.3 ms | 2 |
+
+500m cuts the Origin p99 by about a third and the worst case by about two thirds versus 50m; the median does not move. Reduction and exactness were not affected
+(wants 0, delta fails 0, corrupt 0 in every run). Run-to-run spread is large (the node also runs other work), so read this as a trend from 2-3 runs per row.
+
+### 8.2 Adaptive pacing through a real Gate
+
+| Case (60-90 s, 1 player) | Keep Alive gap, pacing off | pacing on | Notes |
+|---|---|---|---|
+| clean line | 1.09 s max (27 Keep Alives) | 1.05 s | 0 rate decreases, so nothing is throttled; 116 of 117 probes answered through Gate |
+| 5 Mbit, 32 ms | 1.08 s | 1.07 s | line is not the bottleneck for a 3 MB join |
+| 1 Mbit, 32 ms | 3.65 s | 1.43 s | 49 decreases / 130 increases |
+| 13% loss, 32 ms | 4.71 s | 2.27 s | on: 36% fewer packets delivered in the same 90 s (bulk is held back) |
+
+Packet order: in all 8 runs with the tee, the packets that reach the client are the Paper packets in the same order. Differences are only (a) Gate's own rewrite of 3 packets per
+join (`clear_titles`, `server_data`, `declare_commands`) and (b) the tail still in flight when the client left. Keep Alive is the one packet moved forward by design.
+Chunk packets: 13 of 329 chunk packets differ between two joins even without FCN-S (Paper itself), so exact chunk equality was checked on the packet stream above, not by comparing two joins.
+
+### 8.3 suRaN-type long run
+
+2 players walking (chunk loading continues), 13% loss + 32 ms, pacing on, 30 minutes, through Gate: both players stayed connected for 1800 s
+(Keep Alive gap max 2.78 s and 2.72 s), 770,000 and 886,000 packets compared with the Paper side, order preserved, corrupt 0, 14,381 of 14,387 probes answered.
+An earlier attempt ended at 7.5 and 25.5 minutes because Paper's anti-fly check kicked the bots (`floating too long`, a test artifact); it was repeated with `allow-flight=true`.
+Not run: the same 30 minutes with pacing off (earlier 13%-loss runs without pacing were kicked at about 42 s with the synthetic server; with a real Paper and Gate a 90 s run survived).
+
+### 8.4 Bedrock and UDP 30055
+
+Read-only facts from the VPS (no root, no capture): nginx has one worker (1 CPU) with `worker_connections 768`; UDP 30032-30063 uses `proxy_timeout 1h`; `wg0` MTU 1420;
+`wg0` TX dropped 771 of 55 M packets; IP reassembly 364,265 datagrams OK, 0 failures; UDP receive-buffer errors 347 of 164 M. At the time of the check only 43 UDP sockets were open.
+The Velocity pod's log (since the last pod start, 2.8 days) has one `juice: Lost connectivity` and the other Bedrock disconnects are `Bedrock client disconnected` (client side).
+This does not identify a cause. What would: a header-only capture of UDP 30055 on the VPS around a loss (needs root, so it needs the owner's approval), and the nginx error log (not readable without root).
+
+Java + Bedrock at the same time was attempted: standalone Geyser 2.12.2 (build 1335, checksum checked) in offline mode plus `bedrock-protocol` with the native RakNet backend built in the pod.
+Geyser did not answer RakNet pings or handshakes in this setup (cause not found), so no Bedrock session was established and nothing about Bedrock was measured through FCN-S. Bedrock does not pass through FCN-S anyway.
