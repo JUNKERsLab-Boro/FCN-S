@@ -63,3 +63,28 @@ WANT 0, corrupt 0, delta failures 0, RSS origin 23 -> 56 MB and gateway 22 -> 58
 - Persisting the lineage across origin restarts (the first change after an origin restart is a full resend).
 - Adaptive pacing (rate estimated from probes): designed, not built (section 4).
 - Production: nothing was deployed. Rollout order if approved: origin first (v3 origin speaks v2 to the old gateway), then gateway; rollback = previous binary, or `max_version: 2`.
+
+## 4. suRaN-type lines (emulated, not measured on a real line)
+
+Tool: `cmd/fcns-lagtest` (a fake server that sends a 12.9 MB join burst at 350 KB/s, then a Keep Alive every second that must be echoed within
+30 s, and a fake player), run through the real gateway and origin in a k3s pod pair; the gateway-to-player path is shaped with `tc netem`
+(32 ms delay, loss) plus a 5 Mbit token bucket with a 400 ms queue. 60 s runs, 3 runs per case. The kernel is the only buffer on the path
+(no Velocity/Gate or nginx), and the cap is static.
+
+| Line | Pacing | Result (3 runs) | Keep Alive round trip (p50 / p95 / max) |
+|---|---|---|---|
+| 13 % loss | off | **kicked** (after 41, 44, 44 s) | - |
+| 13 % loss | 40 KB/s | survived 3/3 | 0.16-0.22 s / 0.64-1.09 s / 0.9-1.8 s |
+| 13 % loss | 100 KB/s | survived 3/3 | 0.51-0.63 s / 1.6-2.2 s / 2.1-4.6 s |
+| 5 % loss | off | survived 3/3, but slow | 6-10.6 s / 13.5-19.5 s / 14-20.8 s |
+| 5 % loss | 100 KB/s | survived 3/3 | 0.09 s / 0.2 s / 0.26-0.5 s |
+| 5 % loss | 300 KB/s | survived 3/3 | 0.27-0.37 s / 0.6-0.9 s / 1.0-1.2 s |
+| clean 5 Mbit | off / 450 KB/s | survived | 0.03 s both (one run each) |
+
+What it shows: the 13 %-loss line reproduces suRaN's symptom (kick at about 30-45 s) and a cap below what the line sustains prevents it;
+a cap above the sustainable rate still survives but with multi-second Keep Alive delays. What it does not show: a fixed cap is wrong for
+other players and other times of day (it throttles a healthy line), so it can only be switched on per deployment for a known-bad player;
+the rate would have to be adapted from measurements (probe pings answered by the client, or the Keep Alive round trip itself), which is
+**not built**. Packets other than Keep Alive keep strict order, so they still wait behind queued chunks; only Keep Alive overtakes. Mid-path
+buffers (nginx, Gate, kernel autotuning) hold more than this lab's path does, so real-line results may differ.
+Paper's `player-max-chunk-send-rate` and a smaller view distance for that player remain the cheapest first fixes.
