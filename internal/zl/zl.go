@@ -18,8 +18,8 @@ var (
 	ErrCorrupt     = errors.New("zl: corrupt stream")
 )
 
-// Inflate decompresses a zlib stream that must be exactly want bytes long.
-func Inflate(comp []byte, want int) ([]byte, error) {
+// inflateStd decompresses a zlib stream that must be exactly want bytes long.
+func inflateStd(comp []byte, want int) ([]byte, error) {
 	if want < 0 || want > 8<<20 {
 		return nil, ErrCorrupt
 	}

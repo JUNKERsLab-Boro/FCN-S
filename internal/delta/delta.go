@@ -43,6 +43,27 @@ func Encode(base, target []byte) []byte {
 	if len(base) < window || len(target) < window {
 		return appendAdd(out, target)
 	}
+	// common case, a few edited bytes in a big packet: shared start and end
+	pre := 0
+	for pre < len(base) && pre < len(target) && base[pre] == target[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(base)-pre && suf < len(target)-pre && base[len(base)-1-suf] == target[len(target)-1-suf] {
+		suf++
+	}
+	if mid := len(target) - pre - suf; mid <= len(target)/8 && pre+suf >= 2*minRun {
+		if pre > 0 {
+			out = binary.AppendUvarint(out, uint64(pre)<<1|1)
+			out = binary.AppendUvarint(out, 0)
+		}
+		out = appendAdd(out, target[pre:len(target)-suf])
+		if suf > 0 {
+			out = binary.AppendUvarint(out, uint64(suf)<<1|1)
+			out = binary.AppendUvarint(out, uint64(len(base)-suf))
+		}
+		return out
+	}
 	// index the base: hash -> offset+1 (last writer wins), open addressing
 	nslots := 1
 	for nslots < 2*(len(base)/stride+1) {

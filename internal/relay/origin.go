@@ -47,6 +47,9 @@ type Origin struct {
 
 	Lineage *Lineage
 
+	packetChecks   atomic.Uint64 // packet-level deltas made so far (verification schedule)
+	packetOffUntil atomic.Int64  // unix ns: no packet-level deltas until then (a check failed)
+
 	Stats OriginStats
 
 	mu     sync.Mutex
@@ -501,7 +504,7 @@ func (o *Origin) handle(tc net.Conn) {
 			var dmode byte
 			if !useRef && ver >= 3 && hasPos && o.Lineage != nil {
 				if bk, bf, ok := o.Lineage.Get(cpos); ok && bk != key && o.Known.Has(bk) {
-					d, mode := encodeChunkDelta(bf, frame)
+					d, mode := o.encodeChunkDelta(bf, frame)
 					if len(d)+wire.Overhead+74 <= len(frame)*o.DeltaMaxPercent/100 {
 						pmu.Lock()
 						if held+len(frame) <= o.HoldMax {
@@ -680,13 +683,24 @@ func lookupSlot(t *slotTable, key [32]byte) (uint64, bool) {
 // the uncompressed packets, where a changed chunk differs in a few bytes even
 // though its compressed bytes differ throughout. Otherwise it is made on the
 // frame bytes.
-func encodeChunkDelta(base, frame []byte) ([]byte, byte) {
-	if zl.Available() {
+func (o *Origin) encodeChunkDelta(base, frame []byte) ([]byte, byte) {
+	if zl.Available() && time.Now().UnixNano() >= o.packetOffUntil.Load() {
 		if bp, ok := mc.Unpack(base); ok {
 			if tp, ok := mc.Unpack(frame); ok {
-				if again, err := mc.Pack(tp); err == nil && bytes.Equal(again, frame) {
-					return delta.Encode(bp, tp), wire.DeltaPacket
+				// Compressing again to check that this really is libdeflate level 6
+				// costs more than everything else; once it has held many times only
+				// every 16th delta is checked (the gateway checks every result anyway,
+				// and asks for the full packet if one is wrong).
+				n := o.packetChecks.Add(1)
+				if n <= 32 || n%16 == 0 {
+					again, err := mc.Pack(tp)
+					if err != nil || !bytes.Equal(again, frame) {
+						o.packetOffUntil.Store(time.Now().Add(time.Minute).UnixNano())
+						o.packetChecks.Store(0)
+						return delta.Encode(base, frame), wire.DeltaFrame
+					}
 				}
+				return delta.Encode(bp, tp), wire.DeltaPacket
 			}
 		}
 	}
