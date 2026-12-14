@@ -78,6 +78,7 @@ type Gateway struct {
 	QueueMax         Size          `yaml:"queue_max"`
 	IdleTimeout      time.Duration `yaml:"idle_timeout"`
 	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
+	MaxVersion       int           `yaml:"max_version"` // cap on the tunnel version (0: newest); 2 pins the older protocol
 }
 
 // Origin configures fcns-origin (home).
@@ -92,6 +93,14 @@ type Origin struct {
 	MinChunk         int           `yaml:"min_chunk"`
 	IdleTimeout      time.Duration `yaml:"idle_timeout"`
 	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
+	// Delta sends a changed chunk as the difference to the previous packet of
+	// the same chunk (default true). LineageBytes is the memory for those
+	// previous packets (default 32MiB); DeltaMaxPercent the largest delta, as a
+	// share of the full packet, worth sending (default 85).
+	Delta           *bool `yaml:"delta"`
+	LineageBytes    Size  `yaml:"lineage_bytes"`
+	DeltaMaxPercent int   `yaml:"delta_max_percent"`
+	MaxVersion      int   `yaml:"max_version"`
 }
 
 // File is the whole configuration file. A gateway uses cache + gateway, an

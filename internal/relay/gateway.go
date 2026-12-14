@@ -58,6 +58,9 @@ type GatewayStats struct {
 	// tiers (tunnel v3)
 	Deltas, DeltaBytes, DeltaFails atomic.Uint64 // deltas applied (and the bytes rebuilt) / not applicable
 	ShortHits, ShortMisses         atomic.Uint64 // L1 references answered / not resolvable
+	// Proc is the time from a tunnel message being read to its bytes having
+	// been written to the player's connection (store lookup, delta rebuild).
+	Proc LatHist
 }
 
 // LoadEpoch returns the epoch stored in dir (the cache directory), creating
@@ -430,6 +433,8 @@ func (g *Gateway) handle(cc net.Conn) {
 	ended := false
 	// one handles a message (or one item of a batch) in stream order
 	one := func(typ byte, p []byte) {
+		t0 := time.Now()
+		defer func() { g.Stats.Proc.Observe(time.Since(t0)) }()
 		if waiting {
 			if typ == wire.TData {
 				if seq, _, _, perr := wire.ParseData(p); perr == nil && seq == waitSeq {

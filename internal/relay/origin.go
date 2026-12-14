@@ -74,8 +74,12 @@ type OriginStats struct {
 	DeltaSkipped                            atomic.Uint64 // a base existed but the delta was not small enough
 	ShortRefs, ShortRefBytes                atomic.Uint64 // L1 hits
 	DeltaWants                              atomic.Uint64 // deltas the gateway could not apply
-	reasonMu                                sync.Mutex
-	reasons                                 map[string]uint64
+	// Proc is the time the origin spends on a server frame (hash, lookups,
+	// delta, handing it to the tunnel), not including the network or waiting
+	// for the server.
+	Proc     LatHist
+	reasonMu sync.Mutex
+	reasons  map[string]uint64
 }
 
 // CountReason records why a stream is (or went) passthrough.
@@ -462,6 +466,7 @@ func (o *Origin) handle(tc net.Conn) {
 			continue
 		}
 		frame, err := readFrameKeep(br, tr)
+		t0 := time.Now()
 		if err != nil {
 			addRaw(frame) // bytes read before the stream ended
 			err2 = err
@@ -535,6 +540,7 @@ func (o *Origin) handle(tc net.Conn) {
 				o.Stats.DeltaWireBytes.Add(uint64(len(dbuf)))
 				slots.add(key, len(frame))
 				err2 = w.Send(wire.TDelta, wire.DeltaHeader(seq, key, dbase), dbuf)
+				o.Stats.Proc.Observe(time.Since(t0))
 				continue
 			default:
 				if err := flush(); err != nil { // DATA takes the next seq
@@ -548,6 +554,7 @@ func (o *Origin) handle(tc net.Conn) {
 					slots.add(key, len(frame))
 				}
 				err2 = w.Send(wire.TData, wire.DataHeader(seq, key), frame)
+				o.Stats.Proc.Observe(time.Since(t0))
 				continue
 			}
 		} else {
@@ -558,6 +565,7 @@ func (o *Origin) handle(tc net.Conn) {
 			}
 			addRaw(frame)
 		}
+		o.Stats.Proc.Observe(time.Since(t0))
 		// send at least every 64 KiB of referenced data, so the gateway can
 		// start writing to the player while the server is still sending
 		if len(batch) >= 32<<10 || batchRefBytes >= 64<<10 || br.Buffered() == 0 {

@@ -53,14 +53,22 @@ func run(path string) error {
 		return err
 	}
 	o := &relay.Origin{Target: oc.TargetAddr, PSK: key, Known: known, MaxConns: oc.MaxConns, HoldMax: int(oc.HoldMax),
-		MinChunk: oc.MinChunk, Idle: oc.IdleTimeout, Handshake: oc.HandshakeTimeout, Logger: logger}
+		MinChunk: oc.MinChunk, Idle: oc.IdleTimeout, Handshake: oc.HandshakeTimeout, Logger: logger,
+		LineageBytes: int64(oc.LineageBytes), DeltaMaxPercent: oc.DeltaMaxPercent, MaxVersion: oc.MaxVersion}
+	if oc.Delta != nil && !*oc.Delta {
+		o.LineageBytes = -1
+	}
 	// AppIn: bytes read from the server; WireOut: bytes sent to the gateway
 	statsdump.Install(logger, func() any {
 		s := &o.Stats
 		m := map[string]uint64{"AppIn": s.RawBytes.Load() + s.RefBytes.Load() + s.DataBytes.Load() - wantBytes(s),
 			"WireOut": s.WireOut.Load(), "RawBytes": s.RawBytes.Load(), "Refs": s.Refs.Load(), "RefBytes": s.RefBytes.Load(),
 			"Datas": s.Datas.Load(), "DataBytes": s.DataBytes.Load(), "Wants": s.Wants.Load(), "Conns": s.Conns.Load(),
-			"Known": uint64(known.Len())}
+			"Known": uint64(known.Len()), "Deltas": s.Deltas.Load(), "DeltaFrameBytes": s.DeltaFrameBytes.Load(),
+			"DeltaWireBytes": s.DeltaWireBytes.Load(), "DeltaSkipped": s.DeltaSkipped.Load(), "DeltaWants": s.DeltaWants.Load(),
+			"ShortRefs": s.ShortRefs.Load(), "ShortRefBytes": s.ShortRefBytes.Load(), "ProcN": s.Proc.Count(),
+			"ProcP50us": uint64(s.Proc.Quantile(0.5) / time.Microsecond), "ProcP99us": uint64(s.Proc.Quantile(0.99) / time.Microsecond),
+			"ProcP999us": uint64(s.Proc.Quantile(0.999) / time.Microsecond), "ProcMaxus": uint64(s.Proc.Max() / time.Microsecond)}
 		return relay.AddWireCounts(m, &o.Stats.Wire)
 	})
 	logger.Info("fcns-origin listening", "listen", ln.Addr().String(), "target", oc.TargetAddr, "known", known.Len())
@@ -90,7 +98,11 @@ func run(path string) error {
 				"raw_bytes", o.Stats.RawBytes.Load(), "wants", o.Stats.Wants.Load(), "wire_out", o.Stats.WireOut.Load(),
 				"known", known.Len(), "tracked_conns", o.Stats.TrackedConns.Load(), "passthrough_conns", o.Stats.PassthroughConns.Load(),
 				"raw_off_bytes", o.Stats.RawOffBytes.Load(), "raw_nonchunk_bytes", o.Stats.RawNonChunk.Load(), "raw_smallchunk_bytes", o.Stats.RawSmallChunk.Load(),
-				"hold_limited", o.Stats.HoldLimited.Load(), "mid_offs", o.Stats.MidOffs.Load(), "want_bytes", o.Stats.WantBytes.Load(), "off_reasons", fmt.Sprint(o.Stats.Reasons()))
+				"hold_limited", o.Stats.HoldLimited.Load(), "mid_offs", o.Stats.MidOffs.Load(), "want_bytes", o.Stats.WantBytes.Load(),
+				"deltas", o.Stats.Deltas.Load(), "delta_frame_bytes", o.Stats.DeltaFrameBytes.Load(), "delta_wire_bytes", o.Stats.DeltaWireBytes.Load(),
+				"delta_skipped", o.Stats.DeltaSkipped.Load(), "delta_wants", o.Stats.DeltaWants.Load(),
+				"proc_p50_us", o.Stats.Proc.Quantile(0.5).Microseconds(), "proc_p99_us", o.Stats.Proc.Quantile(0.99).Microseconds(), "proc_max_us", o.Stats.Proc.Max().Microseconds(),
+				"short_refs", o.Stats.ShortRefs.Load(), "short_ref_bytes", o.Stats.ShortRefBytes.Load(), "off_reasons", fmt.Sprint(o.Stats.Reasons()))
 		}
 	}
 }

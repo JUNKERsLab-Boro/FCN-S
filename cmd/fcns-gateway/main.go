@@ -60,13 +60,16 @@ func run(path string) error {
 		return err
 	}
 	g := &relay.Gateway{OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
-		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger}
+		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger, MaxVersion: gc.MaxVersion}
 	statsdump.Install(logger, func() any {
 		gs, cs := &g.Stats, st.Stats()
 		m := map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),
 			"RefMisses": gs.RefMisses.Load(), "Datas": gs.Datas.Load(), "DataBytes": gs.DataBytes.Load(), "Stored": gs.Stored.Load(),
 			"StoreErrors": gs.StoreErrors.Load(), "Corrupt": gs.Corrupt.Load(), "ToClient": gs.ToClient.Load(),
-			"FromClient": gs.FromClient.Load(), "CacheObjects": uint64(cs.Objects), "CacheDiskBytes": uint64(cs.DiskBytes)}
+			"FromClient": gs.FromClient.Load(), "Deltas": gs.Deltas.Load(), "DeltaBytes": gs.DeltaBytes.Load(), "DeltaFails": gs.DeltaFails.Load(),
+			"ShortHits": gs.ShortHits.Load(), "ShortMisses": gs.ShortMisses.Load(), "ProcN": gs.Proc.Count(),
+			"ProcP50us": uint64(gs.Proc.Quantile(0.5) / time.Microsecond), "ProcP99us": uint64(gs.Proc.Quantile(0.99) / time.Microsecond),
+			"ProcP999us": uint64(gs.Proc.Quantile(0.999) / time.Microsecond), "ProcMaxus": uint64(gs.Proc.Max() / time.Microsecond), "CacheObjects": uint64(cs.Objects), "CacheDiskBytes": uint64(cs.DiskBytes)}
 		return relay.AddWireCounts(m, &g.Stats.Wire)
 	})
 	s := st.Stats()
@@ -91,7 +94,9 @@ func run(path string) error {
 			cs := st.Stats()
 			logger.Info("fcns-gateway stats", "conns", g.Stats.Conns.Load(), "ref_hits", g.Stats.RefHits.Load(),
 				"ref_hit_bytes", g.Stats.RefHitBytes.Load(), "ref_misses", g.Stats.RefMisses.Load(), "data", g.Stats.Datas.Load(),
-				"stored", g.Stats.Stored.Load(), "store_errors", g.Stats.StoreErrors.Load(), "corrupt", g.Stats.Corrupt.Load(),
+				"stored", g.Stats.Stored.Load(), "deltas", g.Stats.Deltas.Load(), "delta_fails", g.Stats.DeltaFails.Load(),
+				"proc_p50_us", g.Stats.Proc.Quantile(0.5).Microseconds(), "proc_p99_us", g.Stats.Proc.Quantile(0.99).Microseconds(), "proc_max_us", g.Stats.Proc.Max().Microseconds(),
+				"short_hits", g.Stats.ShortHits.Load(), "short_misses", g.Stats.ShortMisses.Load(), "store_errors", g.Stats.StoreErrors.Load(), "corrupt", g.Stats.Corrupt.Load(),
 				"cache_objects", cs.Objects, "cache_mib", cs.DiskBytes>>20)
 		}
 	}
