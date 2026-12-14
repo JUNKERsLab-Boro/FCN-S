@@ -3,7 +3,9 @@ package relay
 import (
 	"bytes"
 	"net"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -338,5 +340,61 @@ func TestShortReferenceAfterFailedDelta(t *testing.T) {
 	}
 	if g.ShortMisses.Load() != 0 {
 		t.Fatalf("short misses %d", g.ShortMisses.Load())
+	}
+}
+
+// The gateway's cache is damaged on disk between sessions: deltas against
+// damaged bases are never applied; the player still gets exact packets.
+func TestCorruptBaseNeverUsedForDelta(t *testing.T) {
+	r := newRig(t)
+	r.srv.setScript(deltaScript(1))
+	r.mustExact(r.login())
+	r.waitKnown(4)
+	r.stopGateway()
+	segs, _ := filepath.Glob(filepath.Join(r.cacheDir, "packs", "*.pack"))
+	for _, s := range segs {
+		b, _ := os.ReadFile(s)
+		for i := 200; i < len(b); i += 997 {
+			b[i] ^= 0x55
+		}
+		os.WriteFile(s, b, 0o600)
+	}
+	r.startGateway()
+	r.srv.setScript(deltaScript(2))
+	r.mustExact(r.login())
+	if r.gw.Stats.DeltaFails.Load() == 0 || r.gw.Stats.Corrupt.Load() == 0 {
+		t.Fatalf("damage not noticed: fails %d corrupt %d", r.gw.Stats.DeltaFails.Load(), r.gw.Stats.Corrupt.Load())
+	}
+	r.srv.setScript(deltaScript(3))
+	r.mustExact(r.login())
+}
+
+// Several players at once, chunks shared between them and changing under them.
+func TestConcurrentSessionsWithDeltas(t *testing.T) {
+	r := newRig(t)
+	r.srv.setScript(deltaScript(1))
+	r.mustExact(r.login())
+	r.waitKnown(4)
+	var wg sync.WaitGroup
+	for v := 2; v <= 5; v++ {
+		r.srv.setScript(deltaScript(v))
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				got := r.login()
+				// each session sees the script that was current when it connected: any of the versions, exactly
+				for w := 1; w <= 5; w++ {
+					if bytes.Equal(got, deltaScript(w).bytes()) {
+						return
+					}
+				}
+				t.Errorf("a session received bytes that match no server version")
+			}()
+		}
+		wg.Wait()
+	}
+	if r.origin.Stats.Wants.Load() != 0 && r.gw.Stats.Corrupt.Load() != 0 {
+		t.Fatalf("wants %d corrupt %d", r.origin.Stats.Wants.Load(), r.gw.Stats.Corrupt.Load())
 	}
 }
