@@ -64,6 +64,13 @@ func Encode(base, target []byte) []byte {
 		}
 		return out
 	}
+	// same length: edits in place (a few bytes changed here and there) are found by
+	// comparing the two side by side, at memory speed
+	if len(base) == len(target) {
+		if d, ok := alignedDelta(out, base, target); ok {
+			return d
+		}
+	}
 	// index the base: hash -> offset+1 (last writer wins), open addressing
 	nslots := 1
 	for nslots < 2*(len(base)/stride+1) {
@@ -71,13 +78,21 @@ func Encode(base, target []byte) []byte {
 	}
 	mask := uint64(nslots - 1)
 	tab := make([]int32, nslots)
+	hs := make([]uint32, nslots) // high half of each slot's hash: identical windows (runs of one byte) are indexed once
 	for i := 0; i+window <= len(base); i += stride {
 		h := hashAt(base[i:])
 		s := (h ^ h>>29) & mask
+		dup := false
 		for tab[s] != 0 {
+			if hs[s] == uint32(h>>32) && equal(base[int(tab[s])-1:int(tab[s])-1+window], base[i:i+window]) {
+				dup = true
+				break
+			}
 			s = (s + 1) & mask
 		}
-		tab[s] = int32(i + 1)
+		if !dup {
+			tab[s], hs[s] = int32(i+1), uint32(h>>32)
+		}
 	}
 	// pow = rollBase^(window-1) for the rolling update
 	pow := uint64(1)
@@ -94,7 +109,7 @@ func Encode(base, target []byte) []byte {
 		}
 		bestLen, bestOff := 0, 0
 		s := (h ^ h>>29) & mask
-		for tries := 0; tab[s] != 0 && tries < 8; tries++ {
+		for tries := 0; tab[s] != 0 && tries < 4; tries++ {
 			off := int(tab[s]) - 1
 			if equal(base[off:off+window], target[i:i+window]) {
 				// extend forward
@@ -202,4 +217,51 @@ func TargetLen(d []byte) (int, bool) {
 		return 0, false
 	}
 	return int(tl), true
+}
+
+// alignedDelta encodes target as base with some stretches replaced, for
+// equal-length inputs. It gives up (ok false) if that would not be small.
+func alignedDelta(out, base, target []byte) ([]byte, bool) {
+	n := len(target)
+	start := len(out)
+	i := 0
+	lit := 0
+	for i < n {
+		if base[i] == target[i] {
+			i++
+			continue
+		}
+		// a difference at i: extend the changed stretch until minRun equal bytes follow
+		j := i + 1
+		for j < n {
+			if base[j] != target[j] {
+				j++
+				continue
+			}
+			k := j
+			for k < n && k-j < minRun && base[k] == target[k] {
+				k++
+			}
+			if k-j >= minRun || k == n {
+				break
+			}
+			j = k
+		}
+		// bytes lit..i are equal: copy them, then the changed stretch i..j as literal
+		if i > lit {
+			out = binary.AppendUvarint(out, uint64(i-lit)<<1|1)
+			out = binary.AppendUvarint(out, uint64(lit))
+		}
+		out = appendAdd(out, target[i:j])
+		lit = j
+		i = j
+		if len(out)-start > n/4 {
+			return nil, false
+		}
+	}
+	if lit < n {
+		out = binary.AppendUvarint(out, uint64(n-lit)<<1|1)
+		out = binary.AppendUvarint(out, uint64(lit))
+	}
+	return out, true
 }

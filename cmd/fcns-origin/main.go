@@ -69,6 +69,10 @@ func run(path string) error {
 			"PacketDeltas": s.PacketDeltas.Load(), "PrioFrames": s.PrioFrames.Load(), "ShortRefs": s.ShortRefs.Load(), "ShortRefBytes": s.ShortRefBytes.Load(), "ProcN": s.Proc.Count(),
 			"ProcP50us": uint64(s.Proc.Quantile(0.5) / time.Microsecond), "ProcP99us": uint64(s.Proc.Quantile(0.99) / time.Microsecond),
 			"ProcP999us": uint64(s.Proc.Quantile(0.999) / time.Microsecond), "ProcMaxus": uint64(s.Proc.Max() / time.Microsecond)}
+
+		for n, h := range map[string]*relay.LatHist{"Proc": &s.Proc, "ProcRef": &s.ProcRef, "ProcData": &s.ProcData, "ProcDelta": &s.ProcDelta, "ProcRaw": &s.ProcRaw} {
+			m[n+"N"], m[n+"P50us"], m[n+"P95us"], m[n+"P99us"], m[n+"MaxUs"] = h.Count(), uint64(h.Quantile(0.5)/time.Microsecond), uint64(h.Quantile(0.95)/time.Microsecond), uint64(h.Quantile(0.99)/time.Microsecond), uint64(h.Max()/time.Microsecond)
+		}
 		return relay.AddWireCounts(m, &o.Stats.Wire)
 	})
 	logger.Info("fcns-origin listening", "listen", ln.Addr().String(), "target", oc.TargetAddr, "known", known.Len())

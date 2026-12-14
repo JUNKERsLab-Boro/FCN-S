@@ -28,14 +28,14 @@ func BenchmarkOriginChangedChunk(b *testing.B) {
 	base, next := benchFrames(b)
 	b.SetBytes(int64(len(next)))
 	for i := 0; i < b.N; i++ {
-		(&Origin{}).encodeChunkDelta(base, next)
+		(&Origin{}).encodeChunkDelta(base, next, nil)
 	}
 }
 
 // the gateway's work for the same chunk (unpack base, apply, pack, hash)
 func BenchmarkGatewayRebuildChunk(b *testing.B) {
 	base, next := benchFrames(b)
-	d, mode := (&Origin{}).encodeChunkDelta(base, next)
+	d, mode := (&Origin{}).encodeChunkDelta(base, next, nil)
 	key := sha256.Sum256(next)
 	b.SetBytes(int64(len(next)))
 	for i := 0; i < b.N; i++ {

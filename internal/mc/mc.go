@@ -170,6 +170,8 @@ type Tracker struct {
 	ids        versionIDs
 	zr         io.ReadCloser
 	head       [24]byte
+	pkt        []byte // the last compressed frame's whole packet, if it was inflated (libdeflate builds); valid until the next Frame
+	buf        []byte // storage for pkt
 	headN      int    // bytes of the last packet's (inflated) start kept in head
 	Reason     string // why caching was turned off, if it was
 	lastChunk  bool   // last Frame() saw Chunk Data (diagnostics)
@@ -227,6 +229,17 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 		id, _, err := varIntAt(body[m:])
 		return id, err
 	}
+	t.pkt = nil
+	if zl.Available() && dataLen >= 64 && dataLen <= 8<<20 {
+		// libdeflate inflates a whole chunk packet faster than the standard library
+		// decodes the first few bytes of it, and the packet is wanted later anyway
+		if out, err := zl.InflateInto(t.buf, body[m:], dataLen); err == nil {
+			t.buf, t.pkt = out, out
+			t.headN = copy(t.head[:], out)
+			id, _, err := varIntAt(out)
+			return id, err
+		}
+	}
 	src := bytes.NewReader(body[m:])
 	if t.zr == nil {
 		if t.zr, err = zlib.NewReader(src); err != nil {
@@ -255,6 +268,7 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 func (t *Tracker) Frame(frame []byte) bool {
 	t.lastChunk = false
 	t.lastKeep = false
+	t.pkt = nil
 	if t.st == stOff {
 		return false
 	}
@@ -384,3 +398,8 @@ func putVarInt(b []byte, v int) []byte {
 // Alive: a tiny packet the client must answer in time (Paper disconnects
 // after 30 s), which may safely be delivered ahead of queued bulk packets.
 func (t *Tracker) IsKeepAlive() bool { return t.lastKeep }
+
+// Packet returns the uncompressed packet (ID and fields) of the last Frame()
+// call when it was inflated as a whole, else nil. It is overwritten by the next
+// Frame call.
+func (t *Tracker) Packet() []byte { return t.pkt }

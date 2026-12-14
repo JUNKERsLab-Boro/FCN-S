@@ -68,9 +68,13 @@ func run(path string) error {
 			"RefMisses": gs.RefMisses.Load(), "Datas": gs.Datas.Load(), "DataBytes": gs.DataBytes.Load(), "Stored": gs.Stored.Load(),
 			"StoreErrors": gs.StoreErrors.Load(), "Corrupt": gs.Corrupt.Load(), "ToClient": gs.ToClient.Load(),
 			"FromClient": gs.FromClient.Load(), "Deltas": gs.Deltas.Load(), "DeltaBytes": gs.DeltaBytes.Load(), "DeltaFails": gs.DeltaFails.Load(),
-			"PacketDeltas": gs.PacketDeltas.Load(), "PrioWrites": gs.PrioWrites.Load(), "ShortHits": gs.ShortHits.Load(), "ShortMisses": gs.ShortMisses.Load(), "ProcN": gs.Proc.Count(),
+			"PacketDeltas": gs.PacketDeltas.Load(), "PrioWrites": gs.PrioWrites.Load(), "L2Hits": gs.L2Hits.Load(), "L3Hits": gs.L3Hits.Load(), "ShortHits": gs.ShortHits.Load(), "ShortMisses": gs.ShortMisses.Load(), "ProcN": gs.Proc.Count(),
 			"ProcP50us": uint64(gs.Proc.Quantile(0.5) / time.Microsecond), "ProcP99us": uint64(gs.Proc.Quantile(0.99) / time.Microsecond),
 			"ProcP999us": uint64(gs.Proc.Quantile(0.999) / time.Microsecond), "ProcMaxus": uint64(gs.Proc.Max() / time.Microsecond), "CacheObjects": uint64(cs.Objects), "CacheDiskBytes": uint64(cs.DiskBytes)}
+
+		for n, h := range map[string]*relay.LatHist{"Proc": &gs.Proc, "ProcL1": &gs.ProcL1, "ProcL2": &gs.ProcL2, "ProcL3": &gs.ProcL3, "ProcDelta": &gs.ProcDelta} {
+			m[n+"N"], m[n+"P50us"], m[n+"P95us"], m[n+"P99us"], m[n+"MaxUs"] = h.Count(), uint64(h.Quantile(0.5)/time.Microsecond), uint64(h.Quantile(0.95)/time.Microsecond), uint64(h.Quantile(0.99)/time.Microsecond), uint64(h.Max()/time.Microsecond)
+		}
 		return relay.AddWireCounts(m, &g.Stats.Wire)
 	})
 	s := st.Stats()

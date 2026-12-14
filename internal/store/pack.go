@@ -535,11 +535,17 @@ func (p *Pack) Put(data []byte) (Key, error) {
 }
 
 func (p *Pack) Get(k Key) ([]byte, error) {
+	d, _, err := p.GetTier(k)
+	return d, err
+}
+
+// GetTier is Get that also says which tier answered: TierRAM or TierDisk.
+func (p *Pack) GetTier(k Key) ([]byte, int, error) {
 	pk := prefix(k)
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return nil, ErrClosed
+		return nil, 0, ErrClosed
 	}
 	s := p.idx.find(pk)
 	if s == nil {
@@ -551,12 +557,12 @@ func (p *Pack) Get(k Key) ([]byte, error) {
 		p.st.Hits++
 		p.st.RAMHits++
 		p.mu.Unlock()
-		return data, nil
+		return data, TierRAM, nil
 	}
 	if s == nil {
 		p.st.Misses++
 		p.mu.Unlock()
-		return nil, ErrNotFound
+		return nil, 0, ErrNotFound
 	}
 	s.access = p.nextGen()
 	loc := *s
@@ -588,11 +594,11 @@ func (p *Pack) Get(k Key) ([]byte, error) {
 				p.dropLoc(loc)
 			}
 		}
-		return nil, err
+		return nil, 0, err
 	}
 	p.st.Hits++
 	p.ram.add(k, data)
-	return data, nil
+	return data, TierDisk, nil
 }
 
 func (p *Pack) Has(k Key) bool {

@@ -71,6 +71,9 @@ type GatewayStats struct {
 	// Proc is the time from a tunnel message being read to its bytes having
 	// been written to the player's connection (store lookup, delta rebuild).
 	Proc LatHist
+	// per-tier answers to references and their time (store lookup + write to the player)
+	L2Hits, L3Hits                    atomic.Uint64
+	ProcL1, ProcL2, ProcL3, ProcDelta LatHist
 }
 
 // LoadEpoch returns the epoch stored in dir (the cache directory), creating
@@ -339,6 +342,30 @@ func (g *Gateway) handle(cc net.Conn) {
 	}
 	// process handles one message; done reports a clean end (CLOSE)
 	// fix: this DATA answers our WANT; its object already has its slot
+	// lookup reads an object and says which tier answered (store.TierRAM / TierDisk)
+	lookup := func(key [32]byte) ([]byte, int, error) {
+		if tg, ok := g.Store.(store.TierGetter); ok {
+			return tg.GetTier(key)
+		}
+		d, err := g.Store.Get(key)
+		return d, store.TierDisk, err
+	}
+	countTier := func(tier int, short bool, since time.Time) {
+		d := time.Since(since)
+		if tier == store.TierRAM {
+			g.Stats.L2Hits.Add(1)
+		} else {
+			g.Stats.L3Hits.Add(1)
+		}
+		switch {
+		case short:
+			g.Stats.ProcL1.Observe(d)
+		case tier == store.TierRAM:
+			g.Stats.ProcL2.Observe(d)
+		default:
+			g.Stats.ProcL3.Observe(d)
+		}
+	}
 	process := func(typ byte, p []byte, fix bool) (done bool, err error) {
 		switch typ {
 		case wire.TRaw:
@@ -347,7 +374,8 @@ func (g *Gateway) handle(cc net.Conn) {
 			seq := binary.BigEndian.Uint64(p)
 			key, n, ok := slots.resolve(binary.BigEndian.Uint64(p[8:]), [4]byte(p[16:20]))
 			if ok {
-				data, gerr := g.Store.Get(key)
+				tref := time.Now()
+				data, tier, gerr := lookup(key)
 				if gerr == nil && len(data) == n {
 					g.Stats.ShortHits.Add(1)
 					g.Stats.RefHits.Add(1)
@@ -355,6 +383,7 @@ func (g *Gateway) handle(cc net.Conn) {
 					if err := write(data); err != nil {
 						return false, err
 					}
+					countTier(tier, true, tref)
 					ack(seq, n)
 					return false, nil
 				}
@@ -378,13 +407,15 @@ func (g *Gateway) handle(cc net.Conn) {
 			if slots != nil {
 				slots.add(key, n)
 			}
-			data, gerr := g.Store.Get(key) // verified: SHA-256(data) == key
+			tref := time.Now()
+			data, tier, gerr := lookup(key) // verified: SHA-256(data) == key
 			if gerr == nil && len(data) == n {
 				g.Stats.RefHits.Add(1)
 				g.Stats.RefHitBytes.Add(uint64(n))
 				if err := write(data); err != nil {
 					return false, err
 				}
+				countTier(tier, false, tref)
 				ack(seq, n)
 				return false, nil
 			}
@@ -429,6 +460,7 @@ func (g *Gateway) handle(cc net.Conn) {
 			if ver < 3 {
 				return false, wire.ErrProtocol
 			}
+			tdelta := time.Now()
 			seq, key, base, mode, d, err := wire.ParseDelta(p)
 			if err != nil {
 				return false, err
@@ -458,6 +490,7 @@ func (g *Gateway) handle(cc net.Conn) {
 				return false, err
 			}
 			g.Stats.Deltas.Add(1)
+			g.Stats.ProcDelta.Observe(time.Since(tdelta))
 			g.Stats.DeltaBytes.Add(uint64(len(body)))
 			if _, perr := g.Store.Put(body); perr == nil {
 				g.Stats.Stored.Add(1)

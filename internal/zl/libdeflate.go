@@ -124,3 +124,32 @@ func Inflate(comp []byte, want int) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// InflateInto is Inflate writing into dst's storage (grown if needed), so a
+// caller that inflates frame after frame allocates nothing.
+func InflateInto(dst, comp []byte, want int) ([]byte, error) {
+	if want <= 0 || want > 8<<20 || len(comp) == 0 {
+		return nil, ErrCorrupt
+	}
+	dd := getDecomp()
+	if dd == nil {
+		return inflateStd(comp, want)
+	}
+	defer func() {
+		select {
+		case decompFree <- dd:
+		default:
+		}
+	}()
+	if cap(dst) < want {
+		dst = make([]byte, want)
+	}
+	dst = dst[:want]
+	var actual C.size_t
+	r := C.libdeflate_zlib_decompress(dd.d, unsafe.Pointer(&comp[0]), C.size_t(len(comp)), unsafe.Pointer(&dst[0]), C.size_t(want), &actual)
+	runtime.KeepAlive(dd)
+	if r != C.LIBDEFLATE_SUCCESS || int(actual) != want {
+		return nil, ErrCorrupt
+	}
+	return dst, nil
+}

@@ -85,9 +85,11 @@ type OriginStats struct {
 	// Proc is the time the origin spends on a server frame (hash, lookups,
 	// delta, handing it to the tunnel), not including the network or waiting
 	// for the server.
-	Proc     LatHist
-	reasonMu sync.Mutex
-	reasons  map[string]uint64
+	Proc LatHist
+	// by what the frame turned into
+	ProcRef, ProcData, ProcDelta, ProcRaw LatHist
+	reasonMu                              sync.Mutex
+	reasons                               map[string]uint64
 }
 
 // CountReason records why a stream is (or went) passthrough.
@@ -483,6 +485,7 @@ func (o *Origin) handle(tc net.Conn) {
 		if frame == nil { // tracker turned off before consuming anything
 			continue
 		}
+		isRef := false
 		if tr.Frame(frame) && len(frame) >= o.MinChunk {
 			key := sha256.Sum256(frame)
 			px, pz, hasPos := tr.ChunkPos()
@@ -505,7 +508,7 @@ func (o *Origin) handle(tc net.Conn) {
 			var dmode byte
 			if !useRef && ver >= 3 && hasPos && o.Lineage != nil {
 				if bk, bf, ok := o.Lineage.Get(cpos); ok && bk != key && o.Known.Has(bk) {
-					d, mode := o.encodeChunkDelta(bf, frame)
+					d, mode := o.encodeChunkDelta(bf, frame, tr.Packet())
 					if len(d)+wire.Overhead+74 <= len(frame)*o.DeltaMaxPercent/100 {
 						pmu.Lock()
 						if held+len(frame) <= o.HoldMax {
@@ -525,6 +528,7 @@ func (o *Origin) handle(tc net.Conn) {
 			}
 			switch {
 			case useRef:
+				isRef = true
 				o.Stats.Refs.Add(1)
 				o.Stats.RefBytes.Add(uint64(len(frame)))
 				if slot, ok := lookupSlot(slots, key); ok {
@@ -553,6 +557,7 @@ func (o *Origin) handle(tc net.Conn) {
 				slots.add(key, len(frame))
 				err2 = w.Send(wire.TDelta, wire.DeltaHeader(seq, key, dbase, dmode), dbuf)
 				o.Stats.Proc.Observe(time.Since(t0))
+				o.Stats.ProcDelta.Observe(time.Since(t0))
 				continue
 			default:
 				if err := flush(); err != nil { // DATA takes the next seq
@@ -567,6 +572,7 @@ func (o *Origin) handle(tc net.Conn) {
 				}
 				err2 = w.Send(wire.TData, wire.DataHeader(seq, key), frame)
 				o.Stats.Proc.Observe(time.Since(t0))
+				o.Stats.ProcData.Observe(time.Since(t0))
 				continue
 			}
 		} else {
@@ -586,6 +592,11 @@ func (o *Origin) handle(tc net.Conn) {
 			}
 		}
 		o.Stats.Proc.Observe(time.Since(t0))
+		if isRef {
+			o.Stats.ProcRef.Observe(time.Since(t0))
+		} else {
+			o.Stats.ProcRaw.Observe(time.Since(t0))
+		}
 		// send at least every 64 KiB of referenced data, so the gateway can
 		// start writing to the player while the server is still sending
 		if len(batch) >= 32<<10 || batchRefBytes >= 64<<10 || br.Buffered() == 0 {
@@ -692,10 +703,14 @@ func lookupSlot(t *slotTable, key [32]byte) (uint64, bool) {
 // the uncompressed packets, where a changed chunk differs in a few bytes even
 // though its compressed bytes differ throughout. Otherwise it is made on the
 // frame bytes.
-func (o *Origin) encodeChunkDelta(base, frame []byte) ([]byte, byte) {
+func (o *Origin) encodeChunkDelta(base, frame, tpkt []byte) ([]byte, byte) {
 	if zl.Available() && time.Now().UnixNano() >= o.packetOffUntil.Load() {
 		if bp, ok := mc.Unpack(base); ok {
-			if tp, ok := mc.Unpack(frame); ok {
+			tp, ok := tpkt, tpkt != nil // already inflated by the tracker
+			if !ok {
+				tp, ok = mc.Unpack(frame)
+			}
+			if ok {
 				// Compressing again to check that this really is libdeflate level 6
 				// costs more than everything else; once it has held many times only
 				// every 16th delta is checked (the gateway checks every result anyway,

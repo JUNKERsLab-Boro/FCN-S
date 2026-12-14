@@ -10,6 +10,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"flag"
 	"fmt"
@@ -20,6 +22,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"fcns/internal/mc"
 )
 
 func varint(v int) []byte {
@@ -66,12 +70,19 @@ func main() {
 	size := fs.Int("size", 5600, "paper: bytes per chunk frame")
 	secs := fs.Int("secs", 120, "seconds to run")
 	burst := fs.Int("burst", 350000, "paper: join burst rate in bytes per second (a real server paces chunks; 0: as fast as possible)")
+	frames := fs.String("frames", "", "replay: file of concatenated Minecraft frames (clientbound, compressed protocol)")
+	mutate := fs.Int("mutate", 3, "replay: bytes changed in each chunk on the mutated passes")
+	passes := fs.Int("passes", 5, "replay/drain: sessions")
 	fs.Parse(os.Args[2:])
 	switch os.Args[1] {
 	case "paper":
 		paper(*listen, *chunks, *size, *secs, *burst)
 	case "player":
 		player(*gw, *secs)
+	case "replay": // server side of a replay: -frames file, -mutate N (bytes changed per chunk), -pass names the pass
+		replay(*listen, *frames, *mutate, *passes)
+	case "drain": // client side of a replay: read everything, print the volume, repeat
+		drain(*gw, *passes)
 	}
 }
 
@@ -205,3 +216,119 @@ func player(gw string, secs int) {
 	}
 	fmt.Printf("PLAYER chunks=%d bytes=%d last_chunk_after=%.1fs\n", chunksN, chunkBytes, lastChunk.Sub(start).Seconds())
 }
+
+// ---------- replay: real chunk frames through the real gateway and origin ----------
+
+func cframe(id int, payload []byte) []byte { // compressed protocol, below the threshold
+	body := append(varint(id), payload...)
+	if len(body) >= 256 {
+		f, err := mc.Pack(body)
+		if err != nil {
+			panic(err)
+		}
+		return f
+	}
+	inner := append([]byte{0}, body...)
+	return append(varint(len(inner)), inner...)
+}
+
+func splitFrames(b []byte) [][]byte {
+	var out [][]byte
+	for len(b) > 0 {
+		l, n := binary.Uvarint(b)
+		if n <= 0 || n+int(l) > len(b) {
+			break
+		}
+		out = append(out, b[:n+int(l)])
+		b = b[n+int(l):]
+	}
+	return out
+}
+
+// replay serves "passes" sessions from the recorded frames: pass 1 and 2
+// identical, then mutated copies (a few bytes of each packet changed, as
+// when a chunk is edited), mutated again, then the same as the last.
+func replay(addr, file string, mutate, passes int) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		panic(err)
+	}
+	orig := splitFrames(raw)
+	rng := rand.New(rand.NewSource(1))
+	mut := func(in [][]byte) [][]byte {
+		out := make([][]byte, len(in))
+		for i, f := range in {
+			pkt, ok := mc.Unpack(f)
+			if !ok {
+				out[i] = f
+				continue
+			}
+			q := append([]byte(nil), pkt...)
+			for k := 0; k < mutate; k++ {
+				q[16+rng.Intn(len(q)-16)] ^= byte(1 + rng.Intn(255))
+			}
+			g, err := mc.Pack(q)
+			if err != nil {
+				panic(err)
+			}
+			out[i] = g
+		}
+		return out
+	}
+	versions := [][][]byte{orig, orig}
+	for i := 2; i < passes; i++ { // changed, same, changed, same, ...
+		if i%2 == 0 {
+			versions = append(versions, mut(versions[i-1]))
+		} else {
+			versions = append(versions, versions[i-1])
+		}
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		panic(err)
+	}
+	for n := 0; ; n++ {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		v := versions[min(n, len(versions)-1)]
+		go func() {
+			defer c.Close()
+			r := bufio.NewReader(c)
+			readFrame(r)
+			readFrame(r)
+			var out bytes.Buffer
+			out.Write(append(varint(len(append(varint(3), varint(256)...))), append(varint(3), varint(256)...)...))
+			out.Write(cframe(2, make([]byte, 40)))
+			out.Write(cframe(3, nil))
+			out.Write(cframe(0x30, []byte("join")))
+			c.Write(out.Bytes())
+			for _, f := range v {
+				if _, err := c.Write(f); err != nil {
+					return
+				}
+			}
+			c.(*net.TCPConn).CloseWrite()
+			io.Copy(io.Discard, r)
+		}()
+	}
+}
+
+func drain(gw string, passes int) {
+	for i := 1; i <= passes; i++ {
+		c, err := net.Dial("tcp", gw)
+		if err != nil {
+			panic(err)
+		}
+		c.Write(handshake())
+		c.Write(frame(0, []byte("lab")))
+		t := time.Now()
+		n, _ := io.Copy(io.Discard, c)
+		c.Close()
+		fmt.Printf("DRAIN pass=%d bytes=%d secs=%.2f\n", i, n, time.Since(t).Seconds())
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+var _ = zlib.NewReader
