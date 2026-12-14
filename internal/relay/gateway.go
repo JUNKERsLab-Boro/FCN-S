@@ -225,6 +225,7 @@ func (g *Gateway) handle(cc net.Conn) {
 	if ver >= 3 {
 		slots = newSlotTable(false)
 	}
+	failSlot, failKey := int64(-1), [32]byte{} // slot of the last delta that could not be applied
 	w := wire.NewWriter(tc, keys.Send)
 	w.Count = &g.Stats.Wire
 	r := wire.NewReader(tc, keys.Recv)
@@ -366,6 +367,10 @@ func (g *Gateway) handle(cc net.Conn) {
 			if slots != nil && !fix {
 				slots.add(key, len(body))
 			}
+			if fix && failSlot >= 0 && failKey == key && slots != nil { // the delta that failed: its slot now has a length
+				slots.ns[failSlot] = int32(len(body))
+				failSlot = -1
+			}
 			if err := write(body); err != nil {
 				return false, err
 			}
@@ -396,9 +401,10 @@ func (g *Gateway) handle(cc net.Conn) {
 			} else if errors.Is(gerr, store.ErrCorrupt) {
 				g.Stats.Corrupt.Add(1)
 			}
-			tl, _ := delta.TargetLen(d)
-			slots.add(key, tl)
-			if body == nil { // base missing or result not exact: ask for the full packet
+			slotAt := slots.next % wire.L1Slots
+			slots.add(key, 0) // the frame's length is known once it is rebuilt
+			if body == nil {  // base missing or result not exact: ask for the full packet
+				failSlot, failKey = int64(slotAt), key
 				g.Stats.DeltaFails.Add(1)
 				waiting, waitSeq = true, seq
 				if err := flushCtl(); err != nil {
@@ -406,6 +412,7 @@ func (g *Gateway) handle(cc net.Conn) {
 				}
 				return false, w.Send(wire.TWant, wire.SeqPayload(seq))
 			}
+			slots.ns[slotAt] = int32(len(body))
 			if err := write(body); err != nil {
 				return false, err
 			}

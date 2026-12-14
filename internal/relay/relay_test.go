@@ -109,33 +109,48 @@ type serverScript struct {
 	loginExtra  int // size of a large Login Success (properties)
 	configExtra int // size of a large configuration packet (registry data)
 	chunks      [][3]int
-	tail        []byte // raw bytes after play packets (garbage test)
-	delta       bool   // chunks are mostly incompressible with a version-dependent tail (delta tests)
-	early       bool   // chunks differ between versions near the start, and are compressed like Paper does (libdeflate 6)
+	tail        []byte   // raw bytes after play packets (garbage test)
+	delta       bool     // chunks are mostly incompressible with a version-dependent tail (delta tests)
+	after       [][3]int // chunks sent in the same connection 200 ms after the rest (STORED has arrived by then)
+	early       bool     // chunks differ between versions near the start, and are compressed like Paper does (libdeflate 6)
 }
 
-func (s serverScript) bytes() []byte {
+func (s serverScript) chunkBytes(list [][3]int) []byte {
 	var out []byte
-	out = append(out, packet(false, 0x03, varint(256))...) // Set Compression
-	out = append(out, packet(true, 0x02, bytes.Repeat([]byte{'p'}, 40+s.loginExtra))...)
-	out = append(out, packet(true, 0x07, bytes.Repeat([]byte{'r'}, 100+s.configExtra))...) // registry data
-	out = append(out, packet(true, 0x03, nil)...)                                          // Finish Configuration
-	out = append(out, packet(true, 0x30, []byte("join game"))...)
-	for _, c := range s.chunks {
-		if s.early {
+	for _, c := range list {
+		switch {
+		case s.early:
 			f, err := mc.Pack(append(varint(0x2c), chunkFieldsEarly(c[0], c[1], c[2])...))
 			if err != nil {
 				panic(err)
 			}
 			out = append(out, f...)
-		} else if s.delta {
+		case s.delta:
 			out = append(out, packet(true, 0x2c, chunkFieldsTail(c[0], c[1], c[2]))...)
-		} else {
+		default:
 			out = append(out, packet(true, 0x2c, chunkFields(c[0], c[1], c[2]))...)
 		}
 		out = append(out, packet(true, 0x26, []byte("light/keepalive"))...)
 	}
-	return append(out, s.tail...)
+	return out
+}
+
+// parts: what the server sends at once, and what it sends 200 ms later (the
+// chunks in after, then tail) on the same connection.
+func (s serverScript) parts() (first, second []byte) {
+	first = append(first, packet(false, 0x03, varint(256))...) // Set Compression
+	first = append(first, packet(true, 0x02, bytes.Repeat([]byte{'p'}, 40+s.loginExtra))...)
+	first = append(first, packet(true, 0x07, bytes.Repeat([]byte{'r'}, 100+s.configExtra))...) // registry data
+	first = append(first, packet(true, 0x03, nil)...)                                          // Finish Configuration
+	first = append(first, packet(true, 0x30, []byte("join game"))...)
+	first = append(first, s.chunkBytes(s.chunks)...)
+	second = append(s.chunkBytes(s.after), s.tail...)
+	return first, second
+}
+
+func (s serverScript) bytes() []byte {
+	a, b := s.parts()
+	return append(a, b...)
 }
 
 // fakeServer accepts connections; for each it reads the client's bytes into
@@ -175,7 +190,16 @@ func newFakeServer(t *testing.T) *fakeServer {
 						break
 					}
 				}
-				c.Write(out)
+				s.mu.Lock()
+				sc := s.script
+				s.mu.Unlock()
+				if first, second := sc.parts(); len(sc.after) > 0 { // keep the connection open and send more later
+					c.Write(first)
+					time.Sleep(200 * time.Millisecond)
+					c.Write(second)
+				} else {
+					c.Write(out)
+				}
 				c.(*net.TCPConn).CloseWrite()
 				rest, _ := io.ReadAll(c)
 				got = append(got, rest...)

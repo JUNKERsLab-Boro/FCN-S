@@ -281,3 +281,62 @@ func TestPacketLevelDelta(t *testing.T) {
 		t.Fatalf("second round packet-level deltas: %d", o.PacketDeltas.Load())
 	}
 }
+
+// A chunk rebuilt from a delta is referenced again on the same connection by
+// its L1 slot, whose length must be the frame's (not the packet's).
+func TestShortReferenceToDeltaObject(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		if early && !zl.Available() {
+			continue
+		}
+		r := newRig(t)
+		mk := func(v int, after bool) serverScript {
+			cs := [][3]int{{0, 0, v}, {1, 0, v}, {0, 1, v}, {1, 1, v}}
+			sc := serverScript{early: early, delta: !early, chunks: cs}
+			if after {
+				sc.after = cs
+			}
+			return sc
+		}
+		r.srv.setScript(mk(1, false))
+		r.mustExact(r.login())
+		r.waitKnown(4)
+		r.srv.setScript(mk(2, true)) // v2 as deltas, then the same four again 200 ms later
+		r.mustExact(r.login())
+		o, g := &r.origin.Stats, &r.gw.Stats
+		if o.Deltas.Load() != 4 || o.Wants.Load() != 0 || g.RefMisses.Load() != 0 || g.ShortMisses.Load() != 0 {
+			t.Fatalf("early=%v: deltas %d wants %d refmisses %d shortmisses %d", early, o.Deltas.Load(), o.Wants.Load(), g.RefMisses.Load(), g.ShortMisses.Load())
+		}
+		if o.ShortRefs.Load() != 4 {
+			t.Fatalf("early=%v: short refs %d, want 4", early, o.ShortRefs.Load())
+		}
+	}
+}
+
+// A delta that fails (base gone) and is answered by DATA leaves a usable slot.
+func TestShortReferenceAfterFailedDelta(t *testing.T) {
+	r := newRig(t)
+	mk := func(v int, after bool) serverScript {
+		cs := [][3]int{{0, 0, v}, {1, 0, v}}
+		sc := serverScript{delta: true, chunks: cs}
+		if after {
+			sc.after = cs
+		}
+		return sc
+	}
+	r.srv.setScript(mk(1, false))
+	r.mustExact(r.login())
+	r.waitKnown(2)
+	for _, c := range mk(1, false).chunks {
+		r.store.Delete(store.KeyOf(packet(true, 0x2c, chunkFieldsTail(c[0], c[1], c[2]))))
+	}
+	r.srv.setScript(mk(2, true))
+	r.mustExact(r.login())
+	o, g := &r.origin.Stats, &r.gw.Stats
+	if g.DeltaFails.Load() != 2 || o.Wants.Load() != 2 {
+		t.Fatalf("fails %d wants %d", g.DeltaFails.Load(), o.Wants.Load())
+	}
+	if g.ShortMisses.Load() != 0 {
+		t.Fatalf("short misses %d", g.ShortMisses.Load())
+	}
+}
