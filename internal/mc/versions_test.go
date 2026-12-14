@@ -117,7 +117,7 @@ func TestUnsupportedAndStatusAreAlwaysPassthrough(t *testing.T) {
 
 // The table must keep the values FCN-S v1.0.0-rc1 shipped with for protocol 774.
 func TestProtocol774UnchangedFromRC1(t *testing.T) {
-	if supported[Protocol] != (versionIDs{0x2c, 0x74, 0x03}) {
+	if supported[Protocol] != (versionIDs{0x2c, 0x74, 0x03, 0x2b}) {
 		t.Fatalf("774 IDs changed: %+v", supported[Protocol])
 	}
 }
@@ -155,6 +155,36 @@ func TestChunkPos(t *testing.T) {
 			tr.Frame(frame(compressed, 0x01, chunkPayload()))
 			if _, _, ok := tr.ChunkPos(); ok {
 				t.Fatalf("protocol %d: position for a non-chunk packet", proto)
+			}
+		}
+	}
+}
+
+func TestKeepAliveDetected(t *testing.T) {
+	for proto, ids := range supported {
+		for _, compressed := range []bool{false, true} {
+			tr := NewTracker(handshake(proto, 2))
+			if compressed {
+				tr.Frame(frame(false, idLoginCompression, appendVarInt(nil, 256)))
+			}
+			tr.Frame(frame(compressed, idLoginSuccess, make([]byte, 20)))
+			// in the configuration state the same ID is some other packet
+			tr.Frame(frame(compressed, max(ids.keepAlive, 0)&0x7f, make([]byte, 8)))
+			if tr.IsKeepAlive() {
+				t.Fatalf("protocol %d: configuration packet taken for a keep alive", proto)
+			}
+			tr.Frame(frame(compressed, ids.configFinish, nil))
+			kid := ids.keepAlive
+			if kid < 0 {
+				kid = 0x7e // a version whose Keep Alive ID is not known: any packet
+			}
+			tr.Frame(frame(compressed, kid, make([]byte, 8)))
+			if want := ids.keepAlive >= 0; tr.IsKeepAlive() != want {
+				t.Fatalf("protocol %d compressed=%v: keep alive detected=%v want %v", proto, compressed, tr.IsKeepAlive(), want)
+			}
+			tr.Frame(frame(compressed, ids.chunk, chunkPayload()))
+			if tr.IsKeepAlive() {
+				t.Fatalf("protocol %d: chunk taken for a keep alive", proto)
 			}
 		}
 	}

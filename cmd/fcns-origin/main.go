@@ -66,7 +66,7 @@ func run(path string) error {
 			"Datas": s.Datas.Load(), "DataBytes": s.DataBytes.Load(), "Wants": s.Wants.Load(), "Conns": s.Conns.Load(),
 			"Known": uint64(known.Len()), "Deltas": s.Deltas.Load(), "DeltaFrameBytes": s.DeltaFrameBytes.Load(),
 			"DeltaWireBytes": s.DeltaWireBytes.Load(), "DeltaSkipped": s.DeltaSkipped.Load(), "DeltaWants": s.DeltaWants.Load(),
-			"PacketDeltas": s.PacketDeltas.Load(), "ShortRefs": s.ShortRefs.Load(), "ShortRefBytes": s.ShortRefBytes.Load(), "ProcN": s.Proc.Count(),
+			"PacketDeltas": s.PacketDeltas.Load(), "PrioFrames": s.PrioFrames.Load(), "ShortRefs": s.ShortRefs.Load(), "ShortRefBytes": s.ShortRefBytes.Load(), "ProcN": s.Proc.Count(),
 			"ProcP50us": uint64(s.Proc.Quantile(0.5) / time.Microsecond), "ProcP99us": uint64(s.Proc.Quantile(0.99) / time.Microsecond),
 			"ProcP999us": uint64(s.Proc.Quantile(0.999) / time.Microsecond), "ProcMaxus": uint64(s.Proc.Max() / time.Microsecond)}
 		return relay.AddWireCounts(m, &o.Stats.Wire)

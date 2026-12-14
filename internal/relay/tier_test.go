@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -396,5 +397,222 @@ func TestConcurrentSessionsWithDeltas(t *testing.T) {
 	}
 	if r.origin.Stats.Wants.Load() != 0 && r.gw.Stats.Corrupt.Load() != 0 {
 		t.Fatalf("wants %d corrupt %d", r.origin.Stats.Wants.Load(), r.gw.Stats.Corrupt.Load())
+	}
+}
+
+// ---------- pacing ----------
+
+// slowLink models what is between the gateway and a slow player: a buffer
+// (the proxy and kernel queues) in front of a line that drains at rate B/s.
+type slowLink struct {
+	mu       sync.Mutex
+	cond     *sync.Cond
+	buf      []byte
+	capacity int
+	closed   bool
+	rate     float64
+	got      []byte
+	times    []time.Time // arrival time of each byte of got (sampled per read)
+	marks    map[int]time.Time
+}
+
+func newSlowLink(capacity int, rate float64) *slowLink {
+	l := &slowLink{capacity: capacity, rate: rate, marks: map[int]time.Time{}}
+	l.cond = sync.NewCond(&l.mu)
+	go func() { // the line
+		for {
+			l.mu.Lock()
+			for len(l.buf) == 0 && !l.closed {
+				l.cond.Wait()
+			}
+			if len(l.buf) == 0 {
+				l.mu.Unlock()
+				return
+			}
+			n := min(len(l.buf), 1000)
+			chunk := l.buf[:n]
+			l.buf = l.buf[n:]
+			l.cond.Broadcast()
+			l.mu.Unlock()
+			time.Sleep(time.Duration(float64(n) / l.rate * float64(time.Second)))
+			l.mu.Lock()
+			l.marks[len(l.got)] = time.Now()
+			l.got = append(l.got, chunk...)
+			l.mu.Unlock()
+		}
+	}()
+	return l
+}
+
+func (l *slowLink) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for len(l.buf)+len(b) > l.capacity && len(l.buf) > 0 {
+		l.cond.Wait()
+	}
+	l.buf = append(l.buf, b...)
+	l.cond.Broadcast()
+	return len(b), nil
+}
+
+func (l *slowLink) waitFor(sub []byte, d time.Duration) (time.Time, bool) {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		l.mu.Lock()
+		if i := bytes.Index(l.got, sub); i >= 0 {
+			var at time.Time
+			for off, t := range l.marks { // the read that completed the marker
+				if off <= i+len(sub) && t.After(at) {
+					at = t
+				}
+			}
+			l.mu.Unlock()
+			return at, true
+		}
+		l.mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
+	}
+	return time.Time{}, false
+}
+
+func (l *slowLink) close() { l.mu.Lock(); l.closed = true; l.cond.Broadcast(); l.mu.Unlock() }
+
+// A burst of bulk frames, then a keep alive: through a slow line with a big
+// hidden buffer the keep alive waits behind everything. With the pacer held
+// below the line rate the buffer stays empty and the keep alive jumps the
+// frames still queued, so it arrives in a fraction of a second.
+func TestPacerKeepsKeepAliveEarly(t *testing.T) {
+	const line = 100_000.0 // 100 KB/s
+	bulk := make([]byte, 5000)
+	for i := range bulk {
+		bulk[i] = 'b'
+	}
+	run := func(paced bool) (latency time.Duration, order bool) {
+		l := newSlowLink(1<<20, line) // 1 MiB hidden in the path
+		defer l.close()
+		var w interface {
+			Write([]byte) error
+			WritePrio([]byte) error
+		}
+		if paced {
+			p := NewPacer(l, line*0.8, 1<<20)
+			defer p.Abort()
+			w = p
+		} else {
+			w = directWriter{l}
+		}
+		for i := 0; i < 60; i++ { // 300 KB of bulk: 3 s of line
+			w.Write(bulk)
+		}
+		t0 := time.Now()
+		w.WritePrio([]byte("KEEPALIVE"))
+		at, ok := l.waitFor([]byte("KEEPALIVE"), 8*time.Second)
+		if !ok {
+			t.Fatalf("paced=%v: keep alive never arrived", paced)
+		}
+		return at.Sub(t0), true
+	}
+	free, _ := run(false)
+	paced, _ := run(true)
+	t.Logf("keep alive latency: unpaced %v, paced %v", free.Round(time.Millisecond), paced.Round(time.Millisecond))
+	if paced > 700*time.Millisecond {
+		t.Fatalf("paced keep alive took %v", paced)
+	}
+	if free < 2*time.Second {
+		t.Fatalf("model broken: unpaced keep alive took only %v", free)
+	}
+}
+
+type directWriter struct {
+	w interface{ Write([]byte) (int, error) }
+}
+
+func (d directWriter) Write(b []byte) error     { _, err := d.w.Write(b); return err }
+func (d directWriter) WritePrio(b []byte) error { _, err := d.w.Write(b); return err }
+
+// Ordered data is never reordered or cut by pacing, and priority items only
+// appear between items.
+func TestPacerOrderAndIntegrity(t *testing.T) {
+	var out bytes.Buffer
+	var mu sync.Mutex
+	w := writerFunc(func(b []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return out.Write(b) })
+	p := NewPacer(w, 2_000_000, 1<<16)
+	var want bytes.Buffer
+	for i := 0; i < 300; i++ {
+		item := bytes.Repeat([]byte{byte('A' + i%26)}, 50+i*7%900)
+		want.Write(item)
+		if err := p.Write(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), want.Bytes()) {
+		t.Fatal("paced bytes differ from what was written")
+	}
+	if p.Write([]byte("x")) == nil {
+		t.Fatal("write after close accepted")
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+
+// splitFrames cuts a Minecraft stream into frames.
+func splitFrames(t *testing.T, b []byte) [][]byte {
+	var out [][]byte
+	for len(b) > 0 {
+		l, n, shift := 0, 0, 0
+		for {
+			if n >= len(b) || n > 3 {
+				t.Fatalf("bad frame header")
+			}
+			l |= int(b[n]&0x7f) << shift
+			shift += 7
+			n++
+			if b[n-1]&0x80 == 0 {
+				break
+			}
+		}
+		if n+l > len(b) {
+			t.Fatalf("truncated frame")
+		}
+		out = append(out, b[:n+l])
+		b = b[n+l:]
+	}
+	return out
+}
+
+// End to end: a v3 tunnel with pacing on delivers exactly the frames the
+// server sent (a Keep Alive may arrive ahead of earlier frames), and the
+// origin tags Keep Alives so the gateway can do that.
+func TestPacingEndToEnd(t *testing.T) {
+	r := newRig(t)
+	r.stopGateway()
+	r.gwRate = 2_000_000
+	r.startGateway()
+	sc := serverScript{keepalives: true, chunks: [][3]int{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1}}}
+	r.srv.setScript(sc)
+	same := func(got []byte) {
+		t.Helper()
+		a, b := splitFrames(t, got), splitFrames(t, sc.bytes())
+		sort.Slice(a, func(i, j int) bool { return bytes.Compare(a[i], a[j]) < 0 })
+		sort.Slice(b, func(i, j int) bool { return bytes.Compare(b[i], b[j]) < 0 })
+		if len(a) != len(b) {
+			t.Fatalf("%d frames, want %d", len(a), len(b))
+		}
+		for i := range a {
+			if !bytes.Equal(a[i], b[i]) {
+				t.Fatalf("frame %d differs", i)
+			}
+		}
+	}
+	same(r.login())
+	r.waitKnown(4)
+	same(r.login())
+	if r.origin.Stats.PrioFrames.Load() != 8 || r.gw.Stats.PrioWrites.Load() != 8 {
+		t.Fatalf("prio frames: origin %d gateway %d, want 8 (4 per session)", r.origin.Stats.PrioFrames.Load(), r.gw.Stats.PrioWrites.Load())
 	}
 }

@@ -78,6 +78,7 @@ type OriginStats struct {
 	// tiers (tunnel v3)
 	Deltas, DeltaFrameBytes, DeltaWireBytes atomic.Uint64 // chunk packets sent as a delta: count, bytes they stood for, bytes sent
 	DeltaSkipped                            atomic.Uint64 // a base existed but the delta was not small enough
+	PrioFrames                              atomic.Uint64 // keep alives tagged so the gateway may deliver them first
 	PacketDeltas                            atomic.Uint64 // deltas made on the uncompressed packet (the rest on the frame bytes)
 	ShortRefs, ShortRefBytes                atomic.Uint64 // L1 hits
 	DeltaWants                              atomic.Uint64 // deltas the gateway could not apply
@@ -415,19 +416,19 @@ func (o *Origin) handle(tc net.Conn) {
 	// a batch without REFs goes out as plain RAW (rawOnly), saving the
 	// batch header on the cold path, where every chunk is a DATA
 	var batch, rawOnly []byte
-	var batchRefs, batchRefBytes int
+	var batchRefs, batchRefBytes, batchPrio int
 	var seq uint64
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
 		var err error
-		if batchRefs == 0 {
+		if batchRefs == 0 && batchPrio == 0 {
 			err = w.Send(wire.TRaw, rawOnly)
 		} else {
 			err = w.Send(wire.TBatch, batch)
 		}
-		batch, rawOnly, batchRefs, batchRefBytes = batch[:0], rawOnly[:0], 0, 0
+		batch, rawOnly, batchRefs, batchRefBytes, batchPrio = batch[:0], rawOnly[:0], 0, 0, 0
 		return err
 	}
 	start := func() {
@@ -574,7 +575,15 @@ func (o *Origin) handle(tc net.Conn) {
 			} else {
 				o.Stats.RawNonChunk.Add(uint64(len(frame)))
 			}
-			addRaw(frame)
+			if ver >= 3 && tr.IsKeepAlive() {
+				o.Stats.PrioFrames.Add(1)
+				start()
+				o.Stats.RawBytes.Add(uint64(len(frame)))
+				batch = wire.AppendPrioItem(batch, frame)
+				batchPrio++
+			} else {
+				addRaw(frame)
+			}
 		}
 		o.Stats.Proc.Observe(time.Since(t0))
 		// send at least every 64 KiB of referenced data, so the gateway can

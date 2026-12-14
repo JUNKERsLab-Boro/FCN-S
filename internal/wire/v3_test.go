@@ -88,3 +88,19 @@ func TestDeltaPayload(t *testing.T) {
 		t.Fatal("unknown mode accepted")
 	}
 }
+
+func TestPrioItem(t *testing.T) {
+	b := []byte{0, 0, 0, 0, 0, 0, 0, 1}
+	b = AppendRawItem(b, []byte("x"))
+	b = AppendPrioItem(b, []byte("keepalive"))
+	items, err := ParseBatchV(b, 1<<20, 3)
+	if err != nil || len(items) != 2 || items[0].Prio || !items[1].Prio || string(items[1].Data) != "keepalive" {
+		t.Fatalf("%v %+v", err, items)
+	}
+	if _, err := ParseBatchV(b, 1<<20, 2); err == nil {
+		t.Fatal("prio item accepted on a v2 tunnel")
+	}
+	if _, err := ParseBatchV(append(b[:len(b):len(b)], ItemPrio, 5, 1), 1<<20, 3); err == nil {
+		t.Fatal("truncated prio item accepted")
+	}
+}

@@ -34,6 +34,7 @@ type versionIDs struct {
 	chunk          int // play: Chunk Data and Update Light
 	startConfigure int // play: Start Configuration
 	configFinish   int // configuration: Finish Configuration
+	keepAlive      int // play: Keep Alive (clientbound); -1: not known for this version, never prioritised
 }
 
 // supported lists the client protocol versions the tracker understands (1.20.2 to 26.1.x).
@@ -42,18 +43,18 @@ type versionIDs struct {
 // Other versions reach the origin when ViaVersion on the Paper server translates for older/newer clients;
 // the stream then uses the client's protocol. Anything not listed (for example 776/777) stays passthrough.
 var supported = map[int]versionIDs{
-	764: {0x25, 0x65, 0x02}, // 1.20.2
-	765: {0x25, 0x67, 0x02}, // 1.20.3 / 1.20.4
-	766: {0x27, 0x69, 0x03}, // 1.20.5 / 1.20.6
-	767: {0x27, 0x69, 0x03}, // 1.21 / 1.21.1
-	768: {0x28, 0x70, 0x03}, // 1.21.2 / 1.21.3
-	769: {0x28, 0x70, 0x03}, // 1.21.4
-	770: {0x27, 0x6f, 0x03}, // 1.21.5
-	771: {0x27, 0x6f, 0x03}, // 1.21.6
-	772: {0x27, 0x6f, 0x03}, // 1.21.7 / 1.21.8
-	773: {0x2c, 0x74, 0x03}, // 1.21.9 / 1.21.10
-	774: {0x2c, 0x74, 0x03}, // 1.21.11
-	775: {0x2d, 0x76, 0x03}, // 26.1.x
+	764: {0x25, 0x65, 0x02, 0x24}, // 1.20.2
+	765: {0x25, 0x67, 0x02, 0x24}, // 1.20.3 / 1.20.4
+	766: {0x27, 0x69, 0x03, 0x26}, // 1.20.5 / 1.20.6
+	767: {0x27, 0x69, 0x03, 0x26}, // 1.21 / 1.21.1
+	768: {0x28, 0x70, 0x03, 0x27}, // 1.21.2 / 1.21.3
+	769: {0x28, 0x70, 0x03, 0x27}, // 1.21.4
+	770: {0x27, 0x6f, 0x03, 0x26}, // 1.21.5
+	771: {0x27, 0x6f, 0x03, 0x26}, // 1.21.6
+	772: {0x27, 0x6f, 0x03, 0x26}, // 1.21.7 / 1.21.8
+	773: {0x2c, 0x74, 0x03, 0x2b}, // 1.21.9 / 1.21.10
+	774: {0x2c, 0x74, 0x03, 0x2b}, // 1.21.11
+	775: {0x2d, 0x76, 0x03, -1},   // 26.1.x
 }
 
 // Supported reports whether connections speaking this client protocol are tracked.
@@ -172,6 +173,7 @@ type Tracker struct {
 	headN      int    // bytes of the last packet's (inflated) start kept in head
 	Reason     string // why caching was turned off, if it was
 	lastChunk  bool   // last Frame() saw Chunk Data (diagnostics)
+	lastKeep   bool   // last Frame() saw a play Keep Alive
 }
 
 // NewTracker starts from the client's handshake frame. Only a login to
@@ -252,6 +254,7 @@ func (t *Tracker) packetID(frame []byte) (int, error) {
 // may be cached. It never modifies the frame.
 func (t *Tracker) Frame(frame []byte) bool {
 	t.lastChunk = false
+	t.lastKeep = false
 	if t.st == stOff {
 		return false
 	}
@@ -287,6 +290,8 @@ func (t *Tracker) Frame(frame []byte) bool {
 		case t.ids.chunk:
 			t.lastChunk = true
 			return true
+		case t.ids.keepAlive:
+			t.lastKeep = t.ids.keepAlive >= 0
 		}
 	}
 	return false
@@ -374,3 +379,8 @@ func putVarInt(b []byte, v int) []byte {
 	}
 	return append(b, byte(v))
 }
+
+// IsKeepAlive reports whether the last Frame() call was a play-state Keep
+// Alive: a tiny packet the client must answer in time (Paper disconnects
+// after 30 s), which may safely be delivered ahead of queued bulk packets.
+func (t *Tracker) IsKeepAlive() bool { return t.lastKeep }

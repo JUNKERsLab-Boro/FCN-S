@@ -36,6 +36,12 @@ type Gateway struct {
 	Handshake  time.Duration // tunnel handshake limit (default 10 s)
 	Logger     *slog.Logger
 	MaxVersion int // cap on the tunnel version offered (0: the newest); for tests and rollouts
+	// DownlinkRate, if above 0, paces what is written to each player's connection
+	// to that many bytes per second and lets Keep Alives overtake queued bulk
+	// (see Pacer). 0 (default): off, bytes are written as they arrive.
+	DownlinkRate int64
+	// DownlinkQueue bounds the bytes queued per player when pacing (default 1 MiB).
+	DownlinkQueue int
 
 	Stats GatewayStats
 
@@ -59,6 +65,7 @@ type GatewayStats struct {
 	Deltas, DeltaBytes, DeltaFails atomic.Uint64 // deltas applied (and the bytes rebuilt) / not applicable
 	PacketDeltas                   atomic.Uint64 // of those, rebuilt from the uncompressed packet
 	ShortHits, ShortMisses         atomic.Uint64 // L1 references answered / not resolvable
+	PrioWrites                     atomic.Uint64 // keep alives written ahead of queued bulk
 	// Proc is the time from a tunnel message being read to its bytes having
 	// been written to the player's connection (store lookup, delta rebuild).
 	Proc LatHist
@@ -200,6 +207,9 @@ func (g *Gateway) Close(grace time.Duration) {
 // from a batch: seq u64 | slot u64 | tag [4].
 const tShortRef = 0xF1
 
+// tPrio is the internal message type for a priority frame (a Keep Alive).
+const tPrio = 0xF2
+
 type queued struct {
 	typ byte
 	p   []byte
@@ -230,7 +240,16 @@ func (g *Gateway) handle(cc net.Conn) {
 	w.Count = &g.Stats.Wire
 	r := wire.NewReader(tc, keys.Recv)
 	var once sync.Once
-	stop := func() { once.Do(func() { tc.Close(); cc.Close() }) }
+	var stopPacer func()
+	stop := func() {
+		once.Do(func() {
+			if stopPacer != nil {
+				stopPacer()
+			}
+			tc.Close()
+			cc.Close()
+		})
+	}
 
 	// client -> tunnel
 	upDone := make(chan struct{})
@@ -291,9 +310,26 @@ func (g *Gateway) handle(cc net.Conn) {
 		ackN++
 		ackBytes += n
 	}
+	var pacer *Pacer
+	if g.DownlinkRate > 0 {
+		pacer = NewPacer(cc, float64(g.DownlinkRate), g.DownlinkQueue)
+		stopPacer = pacer.Abort
+	}
 	write := func(b []byte) error {
-		_, err := cc.Write(b)
 		g.Stats.ToClient.Add(uint64(len(b)))
+		if pacer != nil {
+			return pacer.Write(b)
+		}
+		_, err := cc.Write(b)
+		return err
+	}
+	writePrio := func(b []byte) error {
+		g.Stats.ToClient.Add(uint64(len(b)))
+		if pacer != nil {
+			g.Stats.PrioWrites.Add(1)
+			return pacer.WritePrio(b)
+		}
+		_, err := cc.Write(b)
 		return err
 	}
 	// process handles one message; done reports a clean end (CLOSE)
@@ -430,6 +466,11 @@ func (g *Gateway) handle(cc net.Conn) {
 			if err := flushCtl(); err != nil {
 				return false, err
 			}
+			if pacer != nil { // everything queued goes out first
+				if err := pacer.Close(); err != nil {
+					return false, err
+				}
+			}
 			if t, ok := cc.(*net.TCPConn); ok {
 				t.CloseWrite()
 			}
@@ -444,6 +485,12 @@ func (g *Gateway) handle(cc net.Conn) {
 	one := func(typ byte, p []byte) {
 		t0 := time.Now()
 		defer func() { g.Stats.Proc.Observe(time.Since(t0)) }()
+		if typ == tPrio { // independent of the stream order: never waits behind a missing object
+			if err := writePrio(p); err != nil {
+				err2 = err
+			}
+			return
+		}
 		if waiting {
 			if typ == wire.TData {
 				if seq, _, _, perr := wire.ParseData(p); perr == nil && seq == waitSeq {
@@ -487,7 +534,9 @@ func (g *Gateway) handle(cc net.Conn) {
 				if err2 != nil || ended {
 					break
 				}
-				if it.Short {
+				if it.Prio {
+					one(tPrio, it.Data)
+				} else if it.Short {
 					sp := binary.BigEndian.AppendUint64(nil, it.Seq)
 					sp = binary.BigEndian.AppendUint64(sp, it.Slot)
 					one(tShortRef, append(sp, it.Tag[:]...))

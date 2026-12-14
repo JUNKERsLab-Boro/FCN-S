@@ -79,6 +79,10 @@ type Gateway struct {
 	IdleTimeout      time.Duration `yaml:"idle_timeout"`
 	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
 	MaxVersion       int           `yaml:"max_version"` // cap on the tunnel version (0: newest); 2 pins the older protocol
+	// DownlinkRate paces each player's downstream to this many bytes per
+	// second and lets Keep Alives overtake queued bulk (default 0: off, e.g. 400KiB).
+	DownlinkRate  Size `yaml:"downlink_rate"`
+	DownlinkQueue Size `yaml:"downlink_queue"`
 }
 
 // Origin configures fcns-origin (home).

@@ -111,6 +111,7 @@ type serverScript struct {
 	chunks      [][3]int
 	tail        []byte   // raw bytes after play packets (garbage test)
 	delta       bool     // chunks are mostly incompressible with a version-dependent tail (delta tests)
+	keepalives  bool     // a play Keep Alive (774: 0x2b) after every chunk
 	after       [][3]int // chunks sent in the same connection 200 ms after the rest (STORED has arrived by then)
 	early       bool     // chunks differ between versions near the start, and are compressed like Paper does (libdeflate 6)
 }
@@ -131,6 +132,9 @@ func (s serverScript) chunkBytes(list [][3]int) []byte {
 			out = append(out, packet(true, 0x2c, chunkFields(c[0], c[1], c[2]))...)
 		}
 		out = append(out, packet(true, 0x26, []byte("light/keepalive"))...)
+		if s.keepalives {
+			out = append(out, packet(true, 0x2b, binary.BigEndian.AppendUint64(nil, uint64(c[0]*1000+c[1])))...)
+		}
 	}
 	return out
 }
@@ -226,8 +230,9 @@ type rig struct {
 	store        *store.Pack
 	cacheDir     string
 	knownF       string
-	queueMax     int // gateway QueueMax for the next startGateway
-	gwVer, orVer int // tunnel version caps for the next start (0: newest)
+	queueMax     int   // gateway QueueMax for the next startGateway
+	gwVer, orVer int   // tunnel version caps for the next start (0: newest)
+	gwRate       int64 // gateway DownlinkRate for the next startGateway
 }
 
 func storeCfg(dir string) store.Config {
@@ -282,7 +287,7 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer}
+	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate}
 	go r.gw.Serve(ln)
 }
 

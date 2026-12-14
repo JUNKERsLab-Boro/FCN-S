@@ -91,11 +91,16 @@ const (
 	// full REF, counted in stream order by both sides, modulo L1Slots); the
 	// batch's REFs, short or full, take consecutive sequence numbers.
 	ItemShortRef = 3
+	// ItemPrio (v3): like ItemRaw (one whole frame, a Keep Alive) but the
+	// gateway may deliver it ahead of bulk frames still waiting for the
+	// player's connection.
+	ItemPrio = 4
 )
 
 // BatchItem is one decoded item of a BATCH message.
 type BatchItem struct {
 	Ref   bool
+	Prio  bool     // raw bytes that may jump the queue (ItemPrio)
 	Short bool     // Ref only: Slot names the object, Key and N are unset
 	Slot  uint64   // Short only
 	Tag   [4]byte  // Short only
@@ -109,6 +114,12 @@ type BatchItem struct {
 // first-seq header).
 func AppendRawItem(b, data []byte) []byte {
 	b = append(b, ItemRaw)
+	b = binary.AppendUvarint(b, uint64(len(data)))
+	return append(b, data...)
+}
+
+func AppendPrioItem(b, data []byte) []byte {
+	b = append(b, ItemPrio)
 	b = binary.AppendUvarint(b, uint64(len(data)))
 	return append(b, data...)
 }
@@ -165,6 +176,16 @@ func ParseBatchV(p []byte, maxRef int, ver int) ([]BatchItem, error) {
 			items = append(items, it)
 			p = p[32+k:]
 			seq++
+		case ItemPrio:
+			if ver < 3 {
+				return nil, ErrProtocol
+			}
+			n, k := binary.Uvarint(p)
+			if k <= 0 || n == 0 || n > uint64(len(p)-k) {
+				return nil, ErrProtocol
+			}
+			items = append(items, BatchItem{Prio: true, Data: p[k : k+int(n)]})
+			p = p[k+int(n):]
 		case ItemShortRef:
 			if ver < 3 {
 				return nil, ErrProtocol
