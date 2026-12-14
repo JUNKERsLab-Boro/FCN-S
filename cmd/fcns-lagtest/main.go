@@ -72,6 +72,7 @@ func main() {
 	burst := fs.Int("burst", 350000, "paper: join burst rate in bytes per second (a real server paces chunks; 0: as fast as possible)")
 	frames := fs.String("frames", "", "replay: file of concatenated Minecraft frames (clientbound, compressed protocol)")
 	mutate := fs.Int("mutate", 3, "replay: bytes changed in each chunk on the mutated passes")
+	buf := fs.Int("buf", 8<<20, "midbox: bytes buffered per direction")
 	passes := fs.Int("passes", 5, "replay/drain: sessions")
 	fs.Parse(os.Args[2:])
 	switch os.Args[1] {
@@ -81,6 +82,8 @@ func main() {
 		player(*gw, *secs)
 	case "replay": // server side of a replay: -frames file, -mutate N (bytes changed per chunk), -pass names the pass
 		replay(*listen, *frames, *mutate, *passes)
+	case "midbox": // a proxy with big buffers, standing in for Gate and nginx: -listen, -target, -buf
+		midbox(*listen, *gw, *buf)
 	case "drain": // client side of a replay: read everything, print the volume, repeat
 		drain(*gw, *passes)
 	}
@@ -208,6 +211,11 @@ func player(gw string, secs int) {
 			chunkBytes += len(f)
 			chunksN++
 			lastChunk = time.Now()
+		case 0x3b: // a probe Ping from the gateway (774): answer with the Pong
+			if len(f) == 5 {
+				pong := append([]byte{0x2c}, f[1:5]...)
+				c.Write(append(varint(len(pong)), pong...))
+			}
 		case 0x2b:
 			kas++
 			echo := append([]byte{0x1a}, f[1:9]...)
@@ -332,3 +340,50 @@ func drain(gw string, passes int) {
 }
 
 var _ = zlib.NewReader
+
+// midbox relays between two connections with up to buf bytes held in user space per
+// direction, the way a proxy that reads eagerly does (Gate, nginx plus their socket buffers).
+func midbox(listen, target string, buf int) {
+	ln, err := net.Listen("tcp", listen)
+	if err != nil {
+		panic(err)
+	}
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			t, err := net.Dial("tcp", target)
+			if err != nil {
+				c.Close()
+				return
+			}
+			pipe := func(dst, src net.Conn) {
+				q := make(chan []byte, buf/(32<<10)+1)
+				go func() {
+					defer close(q)
+					for {
+						b := make([]byte, 32<<10)
+						n, err := src.Read(b)
+						if n > 0 {
+							q <- b[:n]
+						}
+						if err != nil {
+							return
+						}
+					}
+				}()
+				for b := range q {
+					if _, err := dst.Write(b); err != nil {
+						break
+					}
+				}
+				dst.Close()
+				src.Close()
+			}
+			go pipe(t, c)
+			pipe(c, t)
+		}()
+	}
+}

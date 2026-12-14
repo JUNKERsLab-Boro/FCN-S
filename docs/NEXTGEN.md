@@ -61,7 +61,7 @@ WANT 0, corrupt 0, delta failures 0, RSS origin 23 -> 56 MB and gateway 22 -> 58
 - Java + Bedrock at the same time: Bedrock does not pass through FCN-S (see the AI-Memory note); no automated Bedrock client was available.
 - 26.2 / 26.3 clients (protocol 776/777) are not cached (packet IDs unknown); 26.1 has no Keep Alive priority (ID unknown).
 - Persisting the lineage across origin restarts (the first change after an origin restart is a full resend).
-- Adaptive pacing (rate estimated from probes): designed, not built (section 4).
+- Adaptive pacing: built in F9C9 (section 6); validated only in emulation and against Gate's source, not against a live Gate or a real line.
 - Production: nothing was deployed. Rollout order if approved: origin first (v3 origin speaks v2 to the old gateway), then gateway; rollback = previous binary, or `max_version: 2`.
 
 ## 4. suRaN-type lines (emulated, not measured on a real line)
@@ -88,3 +88,82 @@ the rate would have to be adapted from measurements (probe pings answered by the
 **not built**. Packets other than Keep Alive keep strict order, so they still wait behind queued chunks; only Keep Alive overtakes. Mid-path
 buffers (nginx, Gate, kernel autotuning) hold more than this lab's path does, so real-line results may differ.
 Paper's `player-max-chunk-send-rate` and a smaller view distance for that player remain the cheapest first fixes.
+
+## 5. Latency after optimisation (F9C9; FCN-S alone, replay of 658 real chunk frames x 21 sessions)
+
+Optimisations: the delta encoder no longer indexes repeated windows twice and compares equal-length packets side by side (6.5 ms -> 84 us
+p50 on real packets); the tracker inflates a chunk packet once with libdeflate (173 us -> 64 us) and the delta path reuses it; compressors
+and decompressors are kept in a free list; the verification re-compression is sampled (the gateway still checks every result).
+
+| Stage | n | p50 | p95 | p99 |
+|---|---|---|---|---|
+| origin, known chunk (REF) | 5.9k | 112 us | 160 us | 192 us |
+| origin, new chunk (DATA) | 0.7k | 192 us | 256 us | 320 us |
+| origin, changed chunk (DELTA) | 5.3k | 320 us | 768 us | 896 us |
+| gateway, L1 short reference | - | 20 us | 96 us | 160 us (soak) |
+| gateway, L2 (RAM) | 2.8k | 20 us | 48 us | 64 us |
+| gateway, L3 (disk) | 3.1k | 80 us | 112 us | 160 us |
+| gateway, DELTA rebuild | 5.3k | 640 us | 896 us | 1.02 ms |
+
+(In this workload 44 % of the chunks are deltas; a real session has far fewer.) With three or six CPU hogs sharing the 3-CPU pod (standing in for Paper)
+p50 stays the same and p99 rises to 10-25 ms: Origin needs a guaranteed CPU request (about 0.5 core) so that Paper cannot starve it.
+
+65-minute soak with Paper (4 bots, one Paper restart; a second test pod pair was running on the same node, so this is a contended figure):
+805 MB -> 53.6 MB (93.3 % of the session, includes 2,736 cold chunks); WANT 0, corrupt 0, delta failures 0, short-reference misses 0, kicks 3 (the planned Paper restart);
+hits: L1 36,366, L2 (RAM) 119,022, L3 (disk) 21,150; RSS origin 23 -> 50 MB, gateway 24 -> 58 MB; CPU 2.4 % / 2.2 % of a core.
+Contended latency in that run: origin REF p99 224 us, DATA p99 3.6 ms, DELTA p99 16 ms; gateway L1 p99 160 us, L2 80 us, L3 224 us, DELTA 4.1 ms.
+**p99 <= 1 ms holds for known chunks on every tier and for deltas on an unloaded core; it does not hold for deltas under CPU contention.**
+
+## 6. Adaptive pacing (F9C9)
+
+Per player, off by default (`downlink_auto: true` at the gateway):
+- The gateway sends a Ping packet (the play-state Ping of the player's protocol version, IDs from minecraft-data; 26.1 and newer are left out) every
+  250 ms and reads the Pong, which it removes from the stream before the server sees it (the origin announces the IDs and the compression
+  threshold with `TProbe`). The Pong filter splits the player-to-server stream into frames from its first byte, so it is always on a frame boundary
+  (tested with random read sizes; any parse failure switches it off for good).
+- Control: queue delay = probe round trip - minimum round trip over about 30 s. Signals: the probe round trip; the rate the path drains at (bytes
+  written between two probes over the spacing of their answers); the age of a probe that has not come back (a deep queue is noticed before any answer).
+  Slow start (doubling) from 100 KiB/s, decrease x0.85 (x0.6 for a large delay) at most every 250 ms and never above 0.9 x the seen drain rate,
+  increase x1.12 only while the pacer really sends at the current rate; at the ceiling (64 MiB/s) the limit switches off. The delay target grows
+  on very slow lines (one 4 KiB burst alone takes 100 ms at 40 KB/s). A shared `downlink_total` is split equally among the players that have bulk queued.
+- Only Keep Alive and the gateway's own Pings may overtake queued bulk; everything else keeps its order. The pacer queue (16 MiB) pulls the join
+  burst out of the tunnel at once so a Keep Alive arriving behind it can overtake.
+- Gate: its source forwards play-state packets it does not know in both directions (`session_backend_play.go`), and the play Ping/Pong are not
+  registered by Gate (only the configuration-state one is), so probes should pass. **Not tested against a running Gate; test before enabling in production.**
+
+Model tests (4 MiB hidden buffer): a 40 KB/s line is found (40 KB/s), steady round trips under 0.8 s; a 10x faster line is followed (to 337 KB/s); a 20 MB/s line ends unlimited.
+
+Emulated lines (k3s pod pair, `tc netem` 32 ms + loss + 5 Mbit/400 ms token bucket; a Go proxy with 8 MiB buffers between the gateway and the player stands in for
+Gate and nginx; fake server = 12.9 MB join burst at 350 KB/s, Keep Alive every second):
+
+| Line | pacing off | adaptive |
+|---|---|---|
+| 13 % loss, 60 s x2-3 | **kicked at 41-42 s** (2/2) | survived 4/4: Keep Alive p50 0.16-0.20 s, p95 0.58-1.16 s, max 0.9-1.9 s |
+| 13 % loss, 30 min | kicked at 42 s | **survived 1800 s**: p50 0.03 s, p95 0.32 s, max 2.4 s |
+| 5 % loss, 60 s | p50 4.7-7.1 s, p95 13-15 s, max 14.5-16.6 s | p50 0.09-0.11 s, p95 0.36-0.62 s, max 0.48-0.96 s (3 runs) |
+| clean 5 Mbit | p95 12.6 s, max 13.6 s; join 21.6 s | p95 0.24-0.27 s, max 1.1 s; **join 27.1 s (+25 %)** |
+| no limit (fast line) | 0.03 s, join 2.8 s | 0.03-0.04 s, join 2.8 s (not throttled) |
+| 5 % loss, 2 players | p95 17-18 s, max 18.7-19.5 s; joins 56.7 / 57.5 s | p95 0.36-0.44 s, max 0.79 / 1.82 s; joins 85.6 / 96.8 s |
+| 13 % loss for 60 s, then clean (120 s) | - | survived, max 0.96 s; join done at 71.7 s (the rate recovered after the line improved) |
+
+Cost: on a bufferbloated line the join takes 25-70 % longer than unpaced TCP (the unpaced join is faster only because it fills the queue the Keep Alives then wait
+behind). Not measured: a real line, a live Gate/nginx, Bedrock players on the same VPS uplink, more than 2 players.
+
+## 7. Bedrock (F9C9; isolated Geyser 2.12.2, no production change)
+
+Findings:
+- Production Geyser runs `transport: both`: RakNet on UDP 19132 (NodePort 30054) and **NetherNet (WebRTC: ICE + DTLS + SCTP) on UDP 19133**
+  (NodePort 30055, advertised as 160.251.213.36:30055), plus built-in signaling on TCP 19132. The disconnect log lines `juice: Lost connectivity`
+  (libdatachannel) that coincide with `CONNECTION_LOST` are WebRTC ICE connectivity losses, i.e. a **NetherNet** problem (ICE consent checks unanswered for ~30 s),
+  not RakNet time-outs. In 72 h: 8 `CONNECTION_LOST`, 7 ICE `Lost connectivity`, 10 ICE `Send failed, errno=101` (an unreachable candidate address, harmless noise).
+- RakNet MTU, measured against a Geyser with the production settings (OpenConnectionRequest1 of 576-1472 bytes): Geyser answers with
+  min(request, `mtu`); with `mtu: 1400` every request of 1372 bytes or more gets 1400, smaller ones get their own size. By RakNet's convention the
+  datagram payload is MTU - 28 = 1372 bytes, i.e. an IP packet of 1400 bytes, which fits WireGuard's 1420. **No MTU/fragmentation problem was found on the RakNet path**
+  (only the client's oversized first probes of 1464-1472 bytes need fragmenting on the VPS; they get an answer). Lowering `mtu` to 1360 works the same way.
+  Not verified under traffic: a full Bedrock session (Geyser validates the Xbox login chain, so no offline bot can join).
+- WireGuard path VPS to home: 40 pings 0 % loss, RTT 53-89 ms (mean 62.7, mdev 7.7); a 10-minute 5 pings/s run is recorded in AI-Memory.
+- Java and Bedrock at the same time through FCN-S: not testable here (see above). Bedrock never passes through FCN-S, so the only interaction is
+  Geyser -> Paper on the LAN; the Java path is unchanged.
+- Recommendations (not applied): watch the ICE state (log `Lost connectivity` with player and time); for WebRTC check that the VPS nginx UDP proxy
+  keeps one upstream socket per client for the whole session (`proxy_timeout 1h` is set; `proxy_responses` unset) and that port 30055 is not also used by
+  another stream; capture UDP 30055 on the VPS (needs root) around a loss to see whether STUN consent replies stop.
