@@ -13,6 +13,8 @@ import (
 	"compress/zlib"
 	"errors"
 	"io"
+
+	"fcns/internal/zl"
 )
 
 // Protocol is the only protocol version whose chunks are cached.
@@ -332,4 +334,43 @@ func (t *Tracker) ChunkPos() (x, z int32, ok bool) {
 	x = int32(uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3]))
 	z = int32(uint32(b[4])<<24 | uint32(b[5])<<16 | uint32(b[6])<<8 | uint32(b[7]))
 	return x, z, true
+}
+
+// Unpack returns the packet bytes (ID and fields) of a frame in the
+// compressed protocol whose body is a zlib stream (data length > 0). ok is
+// false for anything else, including a stream that is not exactly the
+// announced length.
+func Unpack(frame []byte) (pkt []byte, ok bool) {
+	l, n, err := varIntAt(frame)
+	if err != nil || l <= 0 || n+l != len(frame) {
+		return nil, false
+	}
+	body := frame[n:]
+	dl, m, err := varIntAt(body)
+	if err != nil || dl <= 0 || dl > 8<<20 {
+		return nil, false
+	}
+	pkt, err = zl.Inflate(body[m:], dl)
+	return pkt, err == nil
+}
+
+// Pack builds the compressed-protocol frame of a packet the way Paper does
+// (libdeflate level 6), or fails if that is not built in. Pack(Unpack(f)) is
+// f when f came from such a compressor.
+func Pack(pkt []byte) ([]byte, error) {
+	z, err := zl.Compress(pkt)
+	if err != nil {
+		return nil, err
+	}
+	body := putVarInt(nil, len(pkt))
+	body = append(body, z...)
+	return append(putVarInt(nil, len(body)), body...), nil
+}
+
+func putVarInt(b []byte, v int) []byte {
+	for v >= 0x80 {
+		b = append(b, byte(v)|0x80)
+		v >>= 7
+	}
+	return append(b, byte(v))
 }

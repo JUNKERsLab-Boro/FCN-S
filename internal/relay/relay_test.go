@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"fcns/internal/mc"
 	"fcns/internal/store"
 	"fcns/internal/wire"
 )
@@ -87,6 +88,22 @@ func chunkFieldsTail(x, z, version int) []byte {
 	return append(b, tail...)
 }
 
+// chunkFieldsEarly: a 40 KB structured chunk where a few bytes near the start
+// depend on version (the compressed bytes then differ almost throughout).
+func chunkFieldsEarly(x, z, version int) []byte {
+	r := rand.New(rand.NewSource(int64(x*1000003 + z*31)))
+	b := binary.BigEndian.AppendUint32(nil, uint32(x))
+	b = binary.BigEndian.AppendUint32(b, uint32(z))
+	for i := 0; i < 40000; i++ {
+		b = append(b, byte(r.Intn(1+r.Intn(12))))
+	}
+	rv := rand.New(rand.NewSource(int64(version)*104729 + int64(x)*7 + int64(z)))
+	for i := 200; i < 230; i++ {
+		b[i] = byte(rv.Intn(256))
+	}
+	return b
+}
+
 // serverScript is what the fake Paper sends: login, configuration, play.
 type serverScript struct {
 	loginExtra  int // size of a large Login Success (properties)
@@ -94,6 +111,7 @@ type serverScript struct {
 	chunks      [][3]int
 	tail        []byte // raw bytes after play packets (garbage test)
 	delta       bool   // chunks are mostly incompressible with a version-dependent tail (delta tests)
+	early       bool   // chunks differ between versions near the start, and are compressed like Paper does (libdeflate 6)
 }
 
 func (s serverScript) bytes() []byte {
@@ -104,7 +122,13 @@ func (s serverScript) bytes() []byte {
 	out = append(out, packet(true, 0x03, nil)...)                                          // Finish Configuration
 	out = append(out, packet(true, 0x30, []byte("join game"))...)
 	for _, c := range s.chunks {
-		if s.delta {
+		if s.early {
+			f, err := mc.Pack(append(varint(0x2c), chunkFieldsEarly(c[0], c[1], c[2])...))
+			if err != nil {
+				panic(err)
+			}
+			out = append(out, f...)
+		} else if s.delta {
 			out = append(out, packet(true, 0x2c, chunkFieldsTail(c[0], c[1], c[2]))...)
 		} else {
 			out = append(out, packet(true, 0x2c, chunkFields(c[0], c[1], c[2]))...)

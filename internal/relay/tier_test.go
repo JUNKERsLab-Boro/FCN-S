@@ -9,6 +9,7 @@ import (
 
 	"fcns/internal/store"
 	"fcns/internal/wire"
+	"fcns/internal/zl"
 )
 
 func deltaScript(version int) serverScript {
@@ -190,7 +191,7 @@ func TestGatewayRejectsBadDeltaAndSlot(t *testing.T) {
 	wrong[0] = 1
 	addr := fakeOrigin(t, func(w *wire.Writer, r *wire.Reader) {
 		// 1: a delta against a base the gateway does not have
-		w.Send(wire.TDelta, wire.DeltaHeader(1, wrong, wrong), []byte{1, 0, 0})
+		w.Send(wire.TDelta, wire.DeltaHeader(1, wrong, wrong, wire.DeltaFrame), []byte{1, 0, 0})
 		typ, p, err := r.Next()
 		for err == nil && typ != wire.TWant { // skip RAW from the client
 			typ, p, err = r.Next()
@@ -247,5 +248,36 @@ func TestGatewayRejectsBadDeltaAndSlot(t *testing.T) {
 	}
 	if g.Stats.DeltaFails.Load() != 1 || g.Stats.ShortMisses.Load() != 1 {
 		t.Fatalf("fails %d short misses %d", g.Stats.DeltaFails.Load(), g.Stats.ShortMisses.Load())
+	}
+}
+
+// Chunks that differ near their start have compressed bytes that differ
+// almost throughout; with libdeflate the delta is made on the uncompressed
+// packets and costs a few dozen bytes, and the rebuilt frame is exact.
+func TestPacketLevelDelta(t *testing.T) {
+	if !zl.Available() {
+		t.Skip("built without the libdeflate tag")
+	}
+	r := newRig(t)
+	script := func(v int) serverScript {
+		return serverScript{early: true, chunks: [][3]int{{0, 0, v}, {1, 0, v}, {0, 1, v}, {1, 1, v}}}
+	}
+	r.srv.setScript(script(1))
+	r.mustExact(r.login())
+	r.waitKnown(4)
+	r.srv.setScript(script(2))
+	r.mustExact(r.login())
+	o, g := &r.origin.Stats, &r.gw.Stats
+	if o.Deltas.Load() != 4 || o.PacketDeltas.Load() != 4 || g.PacketDeltas.Load() != 4 || o.Wants.Load() != 0 {
+		t.Fatalf("deltas %d packet-level %d (gateway %d) wants %d skipped %d", o.Deltas.Load(), o.PacketDeltas.Load(), g.PacketDeltas.Load(), o.Wants.Load(), o.DeltaSkipped.Load())
+	}
+	if w, f := o.DeltaWireBytes.Load(), o.DeltaFrameBytes.Load(); w*50 > f {
+		t.Fatalf("packet-level delta wire %d for %d frame bytes", w, f)
+	}
+	r.waitKnown(8)
+	r.srv.setScript(script(3))
+	r.mustExact(r.login()) // chained: the rebuilt version is itself a base
+	if o.PacketDeltas.Load() != 8 {
+		t.Fatalf("second round packet-level deltas: %d", o.PacketDeltas.Load())
 	}
 }

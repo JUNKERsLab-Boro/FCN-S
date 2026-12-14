@@ -57,6 +57,7 @@ type GatewayStats struct {
 	ToClient, FromClient     atomic.Uint64
 	// tiers (tunnel v3)
 	Deltas, DeltaBytes, DeltaFails atomic.Uint64 // deltas applied (and the bytes rebuilt) / not applicable
+	PacketDeltas                   atomic.Uint64 // of those, rebuilt from the uncompressed packet
 	ShortHits, ShortMisses         atomic.Uint64 // L1 references answered / not resolvable
 	// Proc is the time from a tunnel message being read to its bytes having
 	// been written to the player's connection (store lookup, delta rebuild).
@@ -382,14 +383,15 @@ func (g *Gateway) handle(cc net.Conn) {
 			if ver < 3 {
 				return false, wire.ErrProtocol
 			}
-			seq, key, base, d, err := wire.ParseDelta(p)
+			seq, key, base, mode, d, err := wire.ParseDelta(p)
 			if err != nil {
 				return false, err
 			}
 			var body []byte
 			if bdata, gerr := g.Store.Get(base); gerr == nil {
-				if out, aerr := delta.Apply(bdata, d, mc.MaxFrame); aerr == nil && sha256.Sum256(out) == key {
-					body = out
+				body = rebuildChunk(bdata, mode, d, key)
+				if body != nil && mode == wire.DeltaPacket {
+					g.Stats.PacketDeltas.Add(1)
 				}
 			} else if errors.Is(gerr, store.ErrCorrupt) {
 				g.Stats.Corrupt.Add(1)
@@ -505,4 +507,36 @@ func (g *Gateway) handle(cc net.Conn) {
 	}
 	stop()
 	<-upDone
+}
+
+// rebuildChunk rebuilds the object with SHA-256 key from its base object and
+// a delta, or returns nil if that is not possible (no libdeflate, a damaged
+// delta, a result that is not exactly the announced object).
+func rebuildChunk(base []byte, mode byte, d []byte, key [32]byte) []byte {
+	var out []byte
+	switch mode {
+	case wire.DeltaFrame:
+		var err error
+		if out, err = delta.Apply(base, d, mc.MaxFrame); err != nil {
+			return nil
+		}
+	case wire.DeltaPacket:
+		bp, ok := mc.Unpack(base)
+		if !ok {
+			return nil
+		}
+		tp, err := delta.Apply(bp, d, mc.MaxFrame)
+		if err != nil {
+			return nil
+		}
+		if out, err = mc.Pack(tp); err != nil {
+			return nil
+		}
+	default:
+		return nil
+	}
+	if sha256.Sum256(out) != key {
+		return nil
+	}
+	return out
 }

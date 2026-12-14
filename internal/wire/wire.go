@@ -59,13 +59,22 @@ const (
 	// consecutive sequence numbers from first seq). Saves the per-message
 	// header and MAC on the many small packets between chunks.
 	TBatch = 8
-	// TDelta (v3), origin->gateway: seq u64 | key [32] | base key [32] | delta:
-	// the object with that key is the base object (which the gateway holds)
-	// changed by the delta (see package delta). Like a REF it takes the next
+	// TDelta (v3), origin->gateway: seq u64 | key [32] | base key [32] | mode u8
+	// | delta: the object with that key is the base object (which the gateway
+	// holds) changed by the delta (see package delta). Mode DeltaFrame applies
+	// the delta to the base frame's bytes; mode DeltaPacket to the base
+	// frame's uncompressed packet, and the result is compressed again the way
+	// Paper does (libdeflate level 6) to give the exact frame. Like a REF it takes the next
 	// sequence number, stays held at the origin until acknowledged and is
 	// answered by WANT (then DATA) if the base is missing or the result does
 	// not hash to key.
 	TDelta = 9
+)
+
+// TDelta modes.
+const (
+	DeltaFrame  = 0
+	DeltaPacket = 1
 )
 
 // L1Slots is the size of the per-connection short-reference table (v3).
@@ -439,18 +448,19 @@ func ParseSeq(p []byte) (uint64, error) {
 	return binary.BigEndian.Uint64(p), nil
 }
 
-// DeltaPayload / ParseDelta build and read a TDelta payload.
-func DeltaHeader(seq uint64, key, base [32]byte) []byte {
+// DeltaHeader / ParseDelta build and read a TDelta payload (the delta bytes follow the header).
+func DeltaHeader(seq uint64, key, base [32]byte, mode byte) []byte {
 	b := binary.BigEndian.AppendUint64(nil, seq)
 	b = append(b, key[:]...)
-	return append(b, base[:]...)
+	b = append(b, base[:]...)
+	return append(b, mode)
 }
 
-func ParseDelta(p []byte) (seq uint64, key, base [32]byte, d []byte, err error) {
-	if len(p) < 8+64 {
-		return 0, key, base, nil, ErrProtocol
+func ParseDelta(p []byte) (seq uint64, key, base [32]byte, mode byte, d []byte, err error) {
+	if len(p) < 8+64+1 || p[72] > DeltaPacket {
+		return 0, key, base, 0, nil, ErrProtocol
 	}
 	copy(key[:], p[8:40])
 	copy(base[:], p[40:72])
-	return binary.BigEndian.Uint64(p), key, base, p[72:], nil
+	return binary.BigEndian.Uint64(p), key, base, p[72], p[73:], nil
 }

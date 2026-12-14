@@ -12,9 +12,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"bytes"
+
 	"fcns/internal/delta"
 	"fcns/internal/mc"
 	"fcns/internal/wire"
+	"fcns/internal/zl"
 )
 
 // Origin runs at home: it accepts tunnel connections from the gateway and
@@ -72,6 +75,7 @@ type OriginStats struct {
 	// tiers (tunnel v3)
 	Deltas, DeltaFrameBytes, DeltaWireBytes atomic.Uint64 // chunk packets sent as a delta: count, bytes they stood for, bytes sent
 	DeltaSkipped                            atomic.Uint64 // a base existed but the delta was not small enough
+	PacketDeltas                            atomic.Uint64 // deltas made on the uncompressed packet (the rest on the frame bytes)
 	ShortRefs, ShortRefBytes                atomic.Uint64 // L1 hits
 	DeltaWants                              atomic.Uint64 // deltas the gateway could not apply
 	// Proc is the time the origin spends on a server frame (hash, lookups,
@@ -494,16 +498,17 @@ func (o *Origin) handle(tc net.Conn) {
 			pmu.Unlock()
 			var dbuf []byte // the delta to send, if any
 			var dbase [32]byte
+			var dmode byte
 			if !useRef && ver >= 3 && hasPos && o.Lineage != nil {
 				if bk, bf, ok := o.Lineage.Get(cpos); ok && bk != key && o.Known.Has(bk) {
-					d := delta.Encode(bf, frame)
-					if len(d)+wire.Overhead+72 <= len(frame)*o.DeltaMaxPercent/100 {
+					d, mode := encodeChunkDelta(bf, frame)
+					if len(d)+wire.Overhead+74 <= len(frame)*o.DeltaMaxPercent/100 {
 						pmu.Lock()
 						if held+len(frame) <= o.HoldMax {
 							seq++
 							pending[seq] = pendingFrame{key: key, frame: frame, base: bk, hasBase: true}
 							held += len(frame)
-							dbuf, dbase = d, bk
+							dbuf, dbase, dmode = d, bk, mode
 						}
 						pmu.Unlock()
 					} else {
@@ -536,10 +541,13 @@ func (o *Origin) handle(tc net.Conn) {
 					continue
 				}
 				o.Stats.Deltas.Add(1)
+				if dmode == wire.DeltaPacket {
+					o.Stats.PacketDeltas.Add(1)
+				}
 				o.Stats.DeltaFrameBytes.Add(uint64(len(frame)))
 				o.Stats.DeltaWireBytes.Add(uint64(len(dbuf)))
 				slots.add(key, len(frame))
-				err2 = w.Send(wire.TDelta, wire.DeltaHeader(seq, key, dbase), dbuf)
+				err2 = w.Send(wire.TDelta, wire.DeltaHeader(seq, key, dbase, dmode), dbuf)
 				o.Stats.Proc.Observe(time.Since(t0))
 				continue
 			default:
@@ -664,4 +672,23 @@ func lookupSlot(t *slotTable, key [32]byte) (uint64, bool) {
 		return 0, false
 	}
 	return t.lookup(key)
+}
+
+// encodeChunkDelta returns the smallest delta that rebuilds frame from base.
+// When both are zlib frames and compressing the uncompressed packet again
+// (libdeflate level 6, as Paper does) gives exactly frame, the delta is made on
+// the uncompressed packets, where a changed chunk differs in a few bytes even
+// though its compressed bytes differ throughout. Otherwise it is made on the
+// frame bytes.
+func encodeChunkDelta(base, frame []byte) ([]byte, byte) {
+	if zl.Available() {
+		if bp, ok := mc.Unpack(base); ok {
+			if tp, ok := mc.Unpack(frame); ok {
+				if again, err := mc.Pack(tp); err == nil && bytes.Equal(again, frame) {
+					return delta.Encode(bp, tp), wire.DeltaPacket
+				}
+			}
+		}
+	}
+	return delta.Encode(base, frame), wire.DeltaFrame
 }

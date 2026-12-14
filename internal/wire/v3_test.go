@@ -75,12 +75,16 @@ func TestShortRefBatch(t *testing.T) {
 func TestDeltaPayload(t *testing.T) {
 	var k, base [32]byte
 	k[1], base[2] = 1, 2
-	h := append(DeltaHeader(77, k, base), 1, 2, 3)
-	seq, k2, b2, d, err := ParseDelta(h)
-	if err != nil || seq != 77 || k2 != k || b2 != base || len(d) != 3 {
+	h := append(DeltaHeader(77, k, base, DeltaPacket), 1, 2, 3)
+	seq, k2, b2, mode, d, err := ParseDelta(h)
+	if err != nil || seq != 77 || k2 != k || b2 != base || mode != DeltaPacket || len(d) != 3 {
 		t.Fatalf("%v %d", err, seq)
 	}
-	if _, _, _, _, err := ParseDelta(h[:71]); err == nil {
+	if _, _, _, _, _, err := ParseDelta(h[:72]); err == nil {
 		t.Fatal("short payload accepted")
+	}
+	h[72] = 9
+	if _, _, _, _, _, err := ParseDelta(h); err == nil {
+		t.Fatal("unknown mode accepted")
 	}
 }
