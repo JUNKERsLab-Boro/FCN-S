@@ -74,12 +74,17 @@ func main() {
 	mutate := fs.Int("mutate", 3, "replay: bytes changed in each chunk on the mutated passes")
 	buf := fs.Int("buf", 8<<20, "midbox: bytes buffered per direction")
 	passes := fs.Int("passes", 5, "replay/drain: sessions")
+	hsFile := fs.String("hs", "", "extract: the client's first frame (handshake)")
+	inFile := fs.String("in", "", "extract: recorded server->client stream")
+	outFile := fs.String("out", "", "extract: output file of chunk frames")
 	fs.Parse(os.Args[2:])
 	switch os.Args[1] {
 	case "paper":
 		paper(*listen, *chunks, *size, *secs, *burst)
 	case "player":
 		player(*gw, *secs)
+	case "extract": // cut the chunk frames out of a recorded server->client stream
+		extract(*hsFile, *inFile, *outFile)
 	case "replay": // server side of a replay: -frames file, -mutate N (bytes changed per chunk), -pass names the pass
 		replay(*listen, *frames, *mutate, *passes)
 	case "midbox": // a proxy with big buffers, standing in for Gate and nginx: -listen, -target, -buf
@@ -386,4 +391,33 @@ func midbox(listen, target string, buf int) {
 			pipe(c, t)
 		}()
 	}
+}
+
+// extract reads a recorded server->client stream (a tee of a real login and
+// join) and writes only its chunk frames, as the replay mode wants them.
+func extract(hsFile, inFile, outFile string) {
+	hs, err := os.ReadFile(hsFile)
+	if err != nil {
+		panic(err)
+	}
+	raw, err := os.ReadFile(inFile)
+	if err != nil {
+		panic(err)
+	}
+	t := mc.NewTracker(hs)
+	var out []byte
+	n := 0
+	for _, f := range splitFrames(raw) {
+		if t.Frame(f) {
+			out = append(out, f...)
+			n++
+		}
+	}
+	if t.Off() {
+		fmt.Println("tracker off:", t.Reason)
+	}
+	if err := os.WriteFile(outFile, out, 0o644); err != nil {
+		panic(err)
+	}
+	fmt.Printf("extract: %d chunk frames, %d bytes\n", n, len(out))
 }
