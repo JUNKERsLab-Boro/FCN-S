@@ -231,3 +231,24 @@ Only one Bedrock session fell into the window (123 s, 11,511 packets per interfa
 So for this session the correlation is: client silence, then ICE/consent timeout; the VPS (nginx stream, `wg0`) shows no loss or delay in either direction. It does not show *why* the client stopped sending (its network, NAT rebinding, or the app); one session is not enough to say that all earlier `Lost connectivity` events have this cause. A longer capture needs a window with more Bedrock players.
 
 Common base: the capture ran at low priority (load average 0.00 when it started; not sampled during it) and Java play was not touched; FCN-S does not carry Bedrock, and nothing in this branch changes nginx, WireGuard or the Bedrock pod.
+
+### 8.6 F9E2: Velocity modern forwarding, paced route (2026-12-16, k3s only; production untouched)
+
+Chain: mineflayer -> `tc netem` -> Minekube Gate v0.84.4 with `forwarding.mode: velocity` -> FCN-S Gateway -> Origin -> tee -> Paper 1.21.11 with `proxies.velocity.enabled: true`. The secret was generated inside the pod and never printed or saved. The paced route is the new `downlink_auto_listen` (Gate has two servers, `main` on the plain listener and `paced`; the player is sent to `paced`).
+
+| Check | Result |
+|---|---|
+| Direct join to Paper without Gate | refused: "This server requires you to connect with Velocity." |
+| Join through Gate + FCN-S, forwarding secret correct | joins; Paper logs the player with the forwarded address; order OK |
+| Gate with a different secret | kicked at login, never joins (FCN-S does not bypass the check) |
+| Clean line, pacing off vs paced route (40 s, same world) | spawn 1.91 s / 1.91 s, Keep Alive max 1.07 s / 1.05 s, 0 rate decreases, 156 of 156 probes answered, order OK, corrupt 0 |
+| 13% loss + 32 ms, 2 players, 90 s: off | Keep Alive max 5.89 s and 4.41 s |
+| same, paced route | Keep Alive max 2.61 s and 3.00 s, 707 of 709 probes answered, 13 decreases / 107 increases, order OK, corrupt 0 |
+
+In this run the paced and unpaced players received about the same number of packets (46-47k vs 45k each), so the 36% throughput loss seen earlier in one run is not a fixed cost; it needs more runs before it is quoted either way.
+Not tested: the production Gate's own build and config (unknown to this branch), real consumer lines.
+
+### 8.7 Bedrock disconnects in the Velocity log (2026-12-12 to 12-16, read-only)
+
+68 Bedrock sessions: 58 ended by the client, 7 `CONNECTION_LOST`, 2 `Bedrock client timed out`, 1 rate-limit kick. The abnormal ones are 9 events on 3 players.
+Two of them are the same second: two players with sessions of 3.8 h and 6.8 h both dropped at 13:50:59 UTC, and two more fell within 32 s of each other (08:07:37 and 08:08:09). Simultaneous drops of unrelated players point to a shared cause on the path (WireGuard link, home uplink or the Bedrock pod's host), not to individual clients, and the 3.8-6.8 h lifetimes rule out the 1 h nginx `proxy_timeout` as a cause (it is an idle timeout). The single session captured in 8.5 was a client-side silence, so more than one cause exists. Next step needs your approval: log `wg` latest-handshake and packet counters on the VPS every 10 s (counters only, no capture) so that the next simultaneous drop can be matched with the link state.

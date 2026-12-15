@@ -89,7 +89,7 @@ gateway:
 
 Then point only the route that needs pacing at 25588 (a second server entry in the proxy that players with a poor line are sent to). Everything on 25587 behaves exactly as before. Covered by `TestPacedListenerOnly` (main listener: 0 probes, paced listener: probes). The proxy-side routing itself was not tested against the production proxy.
 
-Not verified: Velocity modern forwarding (production Gate) with pacing on; players on real consumer lines (needs the owner's test with the player concerned).
+Velocity modern forwarding (Gate with `forwarding.mode: velocity`, Paper with velocity enabled) was verified in the isolated environment with the paced route; see NEXTGEN.md 8.6. Not verified: the production Gate build/config itself, and players on real consumer lines (needs the owner's test with the player concerned).
 
 ## Open items before any production step
 
