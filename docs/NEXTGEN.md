@@ -230,4 +230,4 @@ Only one Bedrock session fell into the window (123 s, 11,511 packets per interfa
 
 So for this session the correlation is: client silence, then ICE/consent timeout; the VPS (nginx stream, `wg0`) shows no loss or delay in either direction. It does not show *why* the client stopped sending (its network, NAT rebinding, or the app); one session is not enough to say that all earlier `Lost connectivity` events have this cause. A longer capture needs a window with more Bedrock players.
 
-Common base: the capture added about 0 load on the VPS (load average stayed 0.00) and Java play was not touched; FCN-S does not carry Bedrock, and nothing in this branch changes nginx, WireGuard or the Bedrock pod.
+Common base: the capture ran at low priority (load average 0.00 when it started; not sampled during it) and Java play was not touched; FCN-S does not carry Bedrock, and nothing in this branch changes nginx, WireGuard or the Bedrock pod.
