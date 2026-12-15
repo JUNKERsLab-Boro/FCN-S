@@ -50,7 +50,11 @@ type Gateway struct {
 	// DownlinkMax bound it (defaults 20 KiB/s and 64 MiB/s; at the maximum pacing
 	// switches off). DownlinkTotal, if set, is shared equally among the players that
 	// have bulk queued.
-	DownlinkAuto             bool
+	DownlinkAuto bool
+	// PacedListener, if set, is a second listener whose connections are always paced
+	// with DownlinkAuto (starting at DownlinkRate, default 100 KiB/s), whatever
+	// DownlinkAuto says for the main listener. Point only the lines that need it at it.
+	PacedListener            net.Listener
 	DownlinkMin, DownlinkMax int64
 	DownlinkTotal            int64
 	governor                 *Governor
@@ -59,6 +63,7 @@ type Gateway struct {
 
 	mu     sync.Mutex
 	ln     net.Listener
+	pln    net.Listener
 	conns  map[net.Conn]struct{}
 	wg     sync.WaitGroup
 	closed bool
@@ -121,7 +126,7 @@ func (g *Gateway) defaults() {
 	if g.MaxVersion <= 0 || g.MaxVersion > wire.Version {
 		g.MaxVersion = wire.Version
 	}
-	if g.DownlinkAuto && g.DownlinkRate <= 0 {
+	if (g.DownlinkAuto || g.PacedListener != nil) && g.DownlinkRate <= 0 {
 		g.DownlinkRate = 100 << 10
 	}
 	if g.DownlinkMin <= 0 {
@@ -156,8 +161,16 @@ func (g *Gateway) Serve(ln net.Listener) error {
 		return errClosed
 	}
 	g.ln, g.conns = ln, make(map[net.Conn]struct{})
+	g.pln = g.PacedListener
 	g.mu.Unlock()
 	sem := make(chan struct{}, g.MaxConns)
+	if g.PacedListener != nil {
+		go g.accept(g.PacedListener, true, sem)
+	}
+	return g.accept(ln, false, sem)
+}
+
+func (g *Gateway) accept(ln net.Listener, paced bool, sem chan struct{}) error {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -191,7 +204,7 @@ func (g *Gateway) Serve(ln net.Listener) error {
 			defer g.wg.Done()
 			defer func() { <-sem }()
 			defer g.untrack(c)
-			g.handle(c)
+			g.handle(c, paced)
 		}()
 	}
 }
@@ -221,6 +234,9 @@ func (g *Gateway) Close(grace time.Duration) {
 	if g.ln != nil {
 		g.ln.Close()
 	}
+	if g.pln != nil {
+		g.pln.Close()
+	}
 	g.mu.Unlock()
 	done := make(chan struct{})
 	go func() { g.wg.Wait(); close(done) }()
@@ -248,7 +264,7 @@ type queued struct {
 	p   []byte
 }
 
-func (g *Gateway) handle(cc net.Conn) {
+func (g *Gateway) handle(cc net.Conn, paced bool) {
 	g.Stats.Conns.Add(1)
 	tc, err := net.DialTimeout("tcp", g.OriginAddr, 5*time.Second)
 	if err != nil {
@@ -285,6 +301,7 @@ func (g *Gateway) handle(cc net.Conn) {
 	}
 
 	var pacer *Pacer
+	auto := g.DownlinkAuto || paced
 	if g.DownlinkRate > 0 {
 		pacer = NewPacer(cc, float64(g.DownlinkRate), g.DownlinkQueue)
 		stopPacer = pacer.Abort
@@ -294,7 +311,7 @@ func (g *Gateway) handle(cc net.Conn) {
 	}
 	var filter *serverFilter
 	var ctl *rateControl
-	if pacer != nil && g.DownlinkAuto && ver >= 3 {
+	if pacer != nil && auto && ver >= 3 {
 		filter = &serverFilter{}
 		ctl = newRateControl(float64(g.DownlinkRate), float64(g.DownlinkMin), float64(g.DownlinkMax))
 	}

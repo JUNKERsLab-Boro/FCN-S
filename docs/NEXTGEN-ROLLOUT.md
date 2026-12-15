@@ -24,7 +24,8 @@ Without the tag the code still works and only uses frame-level deltas (the reduc
 
 ## Resources to set
 
-- Origin: **request 500m CPU** (limit 2). Measured on a shared core with 6 busy loops, p99 per frame 3.6 ms with 500m vs 5.5 ms with 50m; the maximum fell from 15-21 ms to 6-7 ms. p50 does not change (160 us). Memory about 50 MB RSS plus `lineage_bytes` (32 MiB by default).
+- Origin: **request 500m CPU, limit raised from 500m to 2** (read-only check of production on 2026-12-15: requests cpu 100m / memory 128Mi, limits cpu 500m / memory 512Mi, Pod on k3sctl, which has 18% of its CPU requested, so 500m fits). A 500m limit would also throttle bursts through the CFS quota; the tests ran with limit 2. Measured on a shared core with 6 busy loops: p99 per frame 3.6 ms with 500m vs 5.5 ms with 50m, maximum 15-21 ms down to 6-7 ms, p50 unchanged (160 us).
+  **500m did not reach the target.** p99 improved to 3.6 ms but stayed above the no-contention value (about 1.0 ms), and 1000m (2.6-3.1 ms) did not close the gap either. It is a mitigation, not a fix; the remaining tail comes from sharing cores, so a dedicated core or a node with less contention is the only further lever. Memory about 50 MB RSS plus `lineage_bytes` (32 MiB by default), so the 512Mi limit is enough.
 - Gateway (VPS, about 300 MiB available): RSS 24 to 58 MB over a 65-minute soak, CPU about 2%. The pacer queue is `downlink_queue` (16 MiB) per paced player and only exists when pacing is on.
 
 ## Order (each step is its own approval)
@@ -33,7 +34,7 @@ Without the tag the code still works and only uses frame-level deltas (the reduc
 2. **Origin first** (Recreate, 15-40 s of Java disconnect, not yet measured on production). A v3 Origin with the old Gateway runs v2: same behaviour as today plus the multi-version tables.
 3. **Gateway second** (`systemctl restart fcns-gateway`, a few seconds of Java disconnect). Now v3 is negotiated. Check `corrupt=0`, `delta_fails=0`, `wants` not growing, `short_misses=0`.
 4. **Watch 30-60 minutes**: Gateway/Origin RSS, VPS available memory above 200 MiB, Gate errors, player reports, Paper TPS.
-5. **Pacing stays off.** Turning it on (`downlink_auto: true` in `fcns-gateway.yaml`, then a restart) is a separate decision, see "Pacing" below.
+5. **Pacing stays off.** It is enabled per connection, not globally, see "Pacing" below.
 
 ## Rollback (about the same time as the rollout)
 
@@ -44,7 +45,27 @@ Triggers: Origin does not start or restarts repeatedly, Gateway cannot connect, 
 3. `known.fcsk.pre-nextgen` is normally not needed: entries are content-addressed and a missing entry costs a WANT and a full resend, never different bytes.
 4. Either end can be rolled back alone (v3 to v2 fallback).
 
-Switches that do not need a rollout: `delta: false` (Origin) and `downlink_auto: false` (Gateway) are config changes plus a restart of that one process.
+Switches that do not need a rollout: `delta: false` (Origin) and removing `downlink_auto_listen` / `downlink_auto` (Gateway) are config changes plus a restart of that one process.
+
+## Compatibility with the old version
+
+- Wire v3 negotiates down to v2 per connection; old Gateway with new Origin and new Gateway with old Origin both run as v2 (the relay tests pin each end to v2 or v3). Update order is free, rollback of one end alone is safe.
+- `known.fcsk` and the pack store keep their format. Config files: new keys are optional (`downlink_auto_listen`, `delta`, `lineage_bytes`), old files load unchanged.
+- The Java client sees the same bytes as before apart from the probe Pings that exist only when pacing is on.
+
+## Monitoring (stats dump via SIGUSR1, and the one-minute log line)
+
+| Item | Healthy | Act when |
+|---|---|---|
+| `corrupt`, `delta_fails` | 0 | any increase: roll back |
+| `wants` / `ref_misses` | flat after warm-up | rising fast |
+| `ProcP99us` (Gateway), Origin Proc p99 | below ~5 ms | above 10 ms for 10 minutes |
+| `Probes` vs `ProbeReplies` (pacing only) | replies about equal to probes | replies far lower: client not answering, pacing falls back |
+| `RateDecreases` (pacing only) | 0 on healthy lines | rising on a line that was healthy |
+| Origin Pod restarts / CPU throttling | 0 / none | any restart |
+| VPS available memory | above 200 MiB | below 100 MiB: roll back |
+| Keep Alive gaps seen by players, Paper TPS | unchanged | player reports |
+
 
 ## Pacing (`downlink_auto`)
 
@@ -55,6 +76,18 @@ What was verified against a real Minekube Gate (v0.84.4, forwarding `none`) and 
 - On a clean line nothing is throttled (0 rate decreases).
 
 Known cost: on a bad line the controller keeps Keep Alive timely but delivers bulk data more slowly. Measured with 13% loss: Keep Alive gap 4.7 s (off) vs 2.3 s (on), but about 36% fewer packets delivered in 90 s. So: leave it off by default, and enable it only for lines that would otherwise be kicked.
+
+### Enabling it only where needed
+
+`downlink_auto: false` stays the default. For selected connections, add a second listener to the Gateway:
+
+```
+gateway:
+  listen: 127.0.0.1:25587            # normal, unpaced
+  downlink_auto_listen: 127.0.0.1:25588   # connections here are paced with downlink_auto
+```
+
+Then point only the route that needs pacing at 25588 (a second server entry in the proxy that players with a poor line are sent to). Everything on 25587 behaves exactly as before. Covered by `TestPacedListenerOnly` (main listener: 0 probes, paced listener: probes). The proxy-side routing itself was not tested against the production proxy.
 
 Not verified: Velocity modern forwarding (production Gate) with pacing on; players on real consumer lines (needs the owner's test with the player concerned).
 

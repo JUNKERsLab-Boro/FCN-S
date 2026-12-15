@@ -86,10 +86,14 @@ type Gateway struct {
 	// DownlinkAuto adapts each player's rate to its line from measured round trips
 	// (downlink_rate is then the starting rate, default 100KiB); downlink_min and
 	// downlink_max bound it, downlink_total is shared among the players with bulk queued.
-	DownlinkAuto  bool `yaml:"downlink_auto"`
-	DownlinkMin   Size `yaml:"downlink_min"`
-	DownlinkMax   Size `yaml:"downlink_max"`
-	DownlinkTotal Size `yaml:"downlink_total"`
+	DownlinkAuto bool `yaml:"downlink_auto"`
+	// DownlinkAutoListen is a second address (e.g. 127.0.0.1:25588) whose connections are
+	// paced with downlink_auto while the main listener stays unpaced: route only the
+	// lines that need it there. Empty (default): none.
+	DownlinkAutoListen string `yaml:"downlink_auto_listen"`
+	DownlinkMin        Size   `yaml:"downlink_min"`
+	DownlinkMax        Size   `yaml:"downlink_max"`
+	DownlinkTotal      Size   `yaml:"downlink_total"`
 }
 
 // Origin configures fcns-origin (home).

@@ -59,7 +59,13 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	g := &relay.Gateway{OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
+	var pln net.Listener
+	if gc.DownlinkAutoListen != "" {
+		if pln, err = net.Listen("tcp", gc.DownlinkAutoListen); err != nil {
+			return err
+		}
+	}
+	g := &relay.Gateway{PacedListener: pln, OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
 		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger, MaxVersion: gc.MaxVersion,
 		DownlinkRate: int64(gc.DownlinkRate), DownlinkQueue: int(gc.DownlinkQueue),
 		DownlinkAuto: gc.DownlinkAuto, DownlinkMin: int64(gc.DownlinkMin), DownlinkMax: int64(gc.DownlinkMax), DownlinkTotal: int64(gc.DownlinkTotal)}

@@ -234,6 +234,7 @@ type rig struct {
 	queueMax     int // gateway QueueMax for the next startGateway
 	gwVer, orVer int // tunnel version caps for the next start (0: newest)
 	gwAuto       bool
+	gwPaced      net.Listener
 	gwRate       int64 // gateway DownlinkRate for the next startGateway
 }
 
@@ -289,7 +290,7 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto}
+	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
 	go r.gw.Serve(ln)
 }
 
