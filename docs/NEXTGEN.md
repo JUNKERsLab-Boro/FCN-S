@@ -252,3 +252,10 @@ Not tested: the production Gate's own build and config (unknown to this branch),
 
 68 Bedrock sessions: 58 ended by the client, 7 `CONNECTION_LOST`, 2 `Bedrock client timed out`, 1 rate-limit kick. The abnormal ones are 9 events on 3 players.
 Two of them are the same second: two players with sessions of 3.8 h and 6.8 h both dropped at 13:50:59 UTC, and two more fell within 32 s of each other (08:07:37 and 08:08:09). Simultaneous drops of unrelated players point to a shared cause on the path (WireGuard link, home uplink or the Bedrock pod's host), not to individual clients, and the 3.8-6.8 h lifetimes rule out the 1 h nginx `proxy_timeout` as a cause (it is an idle timeout). The single session captured in 8.5 was a client-side silence, so more than one cause exists. Next step needs your approval: log `wg` latest-handshake and packet counters on the VPS every 10 s (counters only, no capture) so that the next simultaneous drop can be matched with the link state.
+
+### 8.8 F9E2: Gate 0.83.4 and Paper `velocity.online-mode: true` (production's versions, 2026-12-16)
+
+Same chain as 8.6 with Gate 0.83.4 (checksum verified) and Paper settings read from the production report (`network-compression-threshold=256`, view 8 / simulation 6, velocity online-mode true).
+Clean line, 45 s: pacing off spawn 2.45 s, Keep Alive max 1.09 s; paced route spawn 2.50 s, Keep Alive max 1.07 s, 173 of 173 probes answered, order OK, corrupt 0.
+13% loss + 32 ms, 60 s, 2 players, paced route: Keep Alive max 1.82 s and 1.43 s, 424 of 426 probes answered, order OK, corrupt 0. **Throughput cost seen again:** player 2 (spawn 7.5 s) had received only 4,152 of the 34,481 packets the Paper side sent by the end of the 60 s (player 1: 34,723 of 34,746), because bulk is held back while the line is judged bad. The player stays connected, but the world loads slowly. Paced-route lines should therefore be chosen for "would otherwise disconnect", not for general use.
+Not checked: how Gate 0.83.4 changes Paper-side compression (F9S7 reports the chunk packets arrive uncompressed through Gate); that belongs to the production diagnostic build.
