@@ -217,3 +217,17 @@ This does not identify a cause. What would: a header-only capture of UDP 30055 o
 
 Java + Bedrock at the same time was attempted: standalone Geyser 2.12.2 (build 1335, checksum checked) in offline mode plus `bedrock-protocol` with the native RakNet backend built in the pod.
 Geyser did not answer RakNet pings or handshakes in this setup (cause not found), so no Bedrock session was established and nothing about Bedrock was measured through FCN-S. Bedrock does not pass through FCN-S anyway.
+
+### 8.5 F9D4: header-only capture of UDP 30055 (2026-12-15, 30 minutes allowed, one session caught)
+
+Method: `tcpdump -nn -q` text output (addresses, ports, lengths, times only; no payload written, no pcap file), on `eth0` (client side) and `wg0` (upstream side) at the same time, capped at 40 MB and 30 minutes, run at low priority; no configuration change, no restart. The capture files were deleted from the VPS afterwards; the client address is kept out of this repository.
+
+Only one Bedrock session fell into the window (123 s, 11,511 packets per interface).
+
+- **Nothing was lost or delayed at the VPS.** Packet count and size per direction are identical on `eth0` and `wg0` (4,512 up, 6,999 down, every length equal); the time between the two is 0.01-4.3 ms (median 0.12 ms).
+- **The client stopped sending first.** Up to 100 s the session ran normally (about 40 packets/s up, 60/s down). At 100 s the client's upstream fell to 0 and never resumed. The server kept sending for another 23 s, small packets with growing gaps (0.8 s up to 4.4 s).
+- **Geyser then logged `Bedrock client timed out` at 123 s** (about 20 s after the last client packet).
+
+So for this session the correlation is: client silence, then ICE/consent timeout; the VPS (nginx stream, `wg0`) shows no loss or delay in either direction. It does not show *why* the client stopped sending (its network, NAT rebinding, or the app); one session is not enough to say that all earlier `Lost connectivity` events have this cause. A longer capture needs a window with more Bedrock players.
+
+Common base: the capture added about 0 load on the VPS (load average stayed 0.00) and Java play was not touched; FCN-S does not carry Bedrock, and nothing in this branch changes nginx, WireGuard or the Bedrock pod.
