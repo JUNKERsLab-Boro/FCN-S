@@ -144,6 +144,8 @@ type rateControl struct {
 	minRTT  [3]time.Duration // minimum per 10 s bucket (a window of about 30 s)
 	bucketT time.Time
 	srtt    time.Duration
+	undo    float64 // the rate before decreases that may only have been a stall (0: none)
+	undoAt  time.Time
 	lastDec time.Time
 	lastUpd time.Time
 	sent0   uint64
@@ -154,6 +156,7 @@ type rateControl struct {
 	drain       float64 // smoothed drain rate seen while a queue stood (bytes/s), 0: unknown
 
 	Updates, Decreases, Increases uint64
+	TickDecreases, Undone         uint64 // decreases caused by a probe that stayed unanswered
 }
 
 func newRateControl(initial, min, max float64) *rateControl {
@@ -186,9 +189,16 @@ func (c *rateControl) Tick(now time.Time, oldest time.Duration, written uint64) 
 		c.lastDec = now
 		c.slowStart = false
 		c.Decreases++
+		c.TickDecreases++
 		base := c.rate
 		if base == 0 {
 			base = math.Max(c.min, float64(written-c.sent0)/math.Max(now.Sub(c.lastUpd).Seconds(), 0.25))
+		}
+		// a probe this late is either a queue or a lost segment being resent. The next
+		// answers tell: a stall ends with answers arriving together, a queue with
+		// answers still spaced as the probes were. Remember the rate to give back.
+		if c.undo == 0 {
+			c.undo, c.undoAt = base, now
 		}
 		c.rate = math.Max(c.min, base*0.7)
 	}
@@ -226,6 +236,21 @@ func (c *rateControl) Sample(now time.Time, rtt time.Duration, written, writtenA
 			} else {
 				c.drain = 0.5*c.drain + 0.5*d
 			}
+		}
+	}
+	// answers that arrive together after a long silence: the stream was stalled
+	// (a loss being resent), not queued. Take back the decreases made while waiting.
+	bunched := !c.prevRecv.IsZero() && now.Sub(c.prevRecv) < 30*time.Millisecond
+	if c.undo > 0 {
+		switch {
+		case bunched && rtt > c.minimum()+2*target && rtt < 2500*time.Millisecond:
+			c.rate = math.Max(c.rate, c.undo)
+			c.undo = 0
+			c.Undone++
+			c.prevRecv, c.prevWritten = now, writtenAtSend
+			return c.rate
+		case now.Sub(c.undoAt) > 3*time.Second:
+			c.undo = 0
 		}
 	}
 	c.prevRecv, c.prevWritten = now, writtenAtSend

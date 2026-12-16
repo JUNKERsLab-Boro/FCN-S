@@ -96,3 +96,7 @@ Velocity modern forwarding (Gate with `forwarding.mode: velocity`, Paper with ve
 - Production Gate version and config are unknown to this branch; the test used v0.84.4.
 - Origin Pod recreation time on production has not been measured.
 - Bedrock ICE disconnects are not caused by this work; see NEXTGEN.md section 8.4.
+
+## Pacing: slow loading on lossy lines (F9E5)
+
+On a 13% loss line the paced route keeps Keep Alive delay at about 2-3 s (unpaced 5-7 s) but the last chunk arrives about 11 s later than unpaced (48 s against 38 s in the test rig). `downlink_max_wait: 15s` on the Gateway reduces that to about 4 s at a Keep Alive worst of 3.0 s; leave it off for very slow lines. See NEXTGEN.md 8.9. The `pace trace` log line per paced connection shows backlog, queue wait and rate.

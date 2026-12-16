@@ -94,6 +94,9 @@ type Gateway struct {
 	DownlinkMin        Size   `yaml:"downlink_min"`
 	DownlinkMax        Size   `yaml:"downlink_max"`
 	DownlinkTotal      Size   `yaml:"downlink_total"`
+	// DownlinkMaxWait: queued data is worked off in about this long even when the
+	// controller wants a lower rate (default 0: off; a floor lets the queue on a slow line grow).
+	DownlinkMaxWait time.Duration `yaml:"downlink_max_wait"`
 }
 
 // Origin configures fcns-origin (home).

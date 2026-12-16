@@ -68,7 +68,7 @@ func run(path string) error {
 	g := &relay.Gateway{PacedListener: pln, OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
 		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger, MaxVersion: gc.MaxVersion,
 		DownlinkRate: int64(gc.DownlinkRate), DownlinkQueue: int(gc.DownlinkQueue),
-		DownlinkAuto: gc.DownlinkAuto, DownlinkMin: int64(gc.DownlinkMin), DownlinkMax: int64(gc.DownlinkMax), DownlinkTotal: int64(gc.DownlinkTotal)}
+		DownlinkAuto: gc.DownlinkAuto, DownlinkMin: int64(gc.DownlinkMin), DownlinkMax: int64(gc.DownlinkMax), DownlinkTotal: int64(gc.DownlinkTotal), DownlinkMaxWait: gc.DownlinkMaxWait}
 	statsdump.Install(logger, func() any {
 		gs, cs := &g.Stats, st.Stats()
 		m := map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),

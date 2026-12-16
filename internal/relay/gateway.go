@@ -4,11 +4,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,7 +60,10 @@ type Gateway struct {
 	PacedListener            net.Listener
 	DownlinkMin, DownlinkMax int64
 	DownlinkTotal            int64
-	governor                 *Governor
+	// DownlinkMaxWait: queued data is worked off in about this long even when the
+	// controller's rate is lower (0, the default: no such floor; it trades queue depth for speed).
+	DownlinkMaxWait time.Duration
+	governor        *Governor
 
 	Stats GatewayStats
 
@@ -305,6 +311,9 @@ func (g *Gateway) handle(cc net.Conn, paced bool) {
 	if g.DownlinkRate > 0 {
 		pacer = NewPacer(cc, float64(g.DownlinkRate), g.DownlinkQueue)
 		stopPacer = pacer.Abort
+		if g.DownlinkMaxWait > 0 {
+			pacer.SetMaxWait(g.DownlinkMaxWait)
+		}
 		if g.governor != nil {
 			pacer.SetGovernor(g.governor)
 		}
@@ -314,6 +323,47 @@ func (g *Gateway) handle(cc net.Conn, paced bool) {
 	if pacer != nil && auto && ver >= 3 {
 		filter = &serverFilter{}
 		ctl = newRateControl(float64(g.DownlinkRate), float64(g.DownlinkMin), float64(g.DownlinkMax))
+	}
+	// one sample a second of what the controller and queue are doing, logged when the connection ends
+	type paceSample struct {
+		t             time.Duration
+		rate          float64
+		backlog       int
+		written, recv uint64
+	}
+	var (
+		traceMu sync.Mutex
+		trace   []paceSample
+		traceT0 = time.Now()
+	)
+	if ctl != nil {
+		defer func() {
+			pt := pacer.Trace()
+			traceMu.Lock()
+			tr := trace
+			traceMu.Unlock()
+			var b strings.Builder
+			rmin, rsum := math.MaxFloat64, 0.0
+			for i, x := range tr {
+				rmin = math.Min(rmin, x.rate)
+				rsum += x.rate
+				if i%2 == 0 && b.Len() < 4000 {
+					fmt.Fprintf(&b, "%d:%.0f/%d/%d ", int(x.t.Seconds()), x.rate/1024, x.backlog>>10, x.written>>10)
+				}
+			}
+			mean := 0.0
+			if len(tr) > 0 {
+				mean = rsum / float64(len(tr))
+			} else {
+				rmin = 0
+			}
+			g.Logger.Info("pace trace",
+				"secs", int(time.Since(traceT0).Seconds()), "written", pacer.Written(),
+				"maxBacklog", pt.MaxBacklog, "dwellMeanMs", pt.DwellMean.Milliseconds(), "dwellMaxMs", pt.DwellMax.Milliseconds(),
+				"rateMinKiB", int(rmin/1024), "rateMeanKiB", int(mean/1024),
+				"decreases", ctl.Decreases, "tickDecreases", ctl.TickDecreases, "undone", ctl.Undone, "increases", ctl.Increases,
+				"series", b.String())
+		}()
 	}
 	var probeSent sync.Map // probe number -> time
 	var probeN atomic.Uint32
@@ -343,7 +393,15 @@ func (g *Gateway) handle(cc net.Conn, paced bool) {
 					}
 					return true
 				})
-				pacer.SetRate(ctl.Tick(time.Now(), oldest, pacer.Written()))
+				r := ctl.Tick(time.Now(), oldest, pacer.Written())
+				pacer.SetRate(r)
+				if n%4 == 0 {
+					traceMu.Lock()
+					if len(trace) < 600 {
+						trace = append(trace, paceSample{time.Since(traceT0), r, pacer.Backlog(), pacer.Written(), 0})
+					}
+					traceMu.Unlock()
+				}
 				if pacer.WritePrio(pingFrame(ping, threshold, n)) != nil {
 					return
 				}

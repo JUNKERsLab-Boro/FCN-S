@@ -55,6 +55,7 @@ type Pacer struct {
 	w       io.Writer
 	rate    atomic.Uint64 // float64 bits: bytes per second; 0: unlimited
 	gov     *Governor
+	maxWait time.Duration // 0: none; else the rate never falls below backlog/maxWait
 	maxQ    int
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -67,6 +68,32 @@ type Pacer struct {
 	allow   float64 // token bucket, bytes
 	stamp   time.Time
 	written atomic.Uint64 // bytes handed to w
+
+	// diagnostics: when each queued item arrived, and how long items waited
+	qt       []time.Time
+	maxBack  int
+	dwellN   uint64
+	dwellSum time.Duration
+	dwellMax time.Duration
+}
+
+// PaceTrace is a snapshot of what the queue did (for diagnosis).
+type PaceTrace struct {
+	MaxBacklog int           // most bytes ever queued
+	Items      uint64        // ordered items written
+	DwellMean  time.Duration // time from Write to the start of the write
+	DwellMax   time.Duration
+}
+
+// Trace returns the queue statistics so far.
+func (p *Pacer) Trace() PaceTrace {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t := PaceTrace{MaxBacklog: p.maxBack, Items: p.dwellN, DwellMax: p.dwellMax}
+	if p.dwellN > 0 {
+		t.DwellMean = p.dwellSum / time.Duration(p.dwellN)
+	}
+	return t
 }
 
 var errPacerClosed = errors.New("relay: pacer closed")
@@ -88,6 +115,11 @@ func NewPacer(w io.Writer, rate float64, maxQueue int) *Pacer {
 // SetRate changes the limit (bytes per second, 0: none); safe at any time.
 func (p *Pacer) SetRate(r float64) { p.rate.Store(math.Float64bits(r)) }
 
+// SetMaxWait bounds how long queued data may wait: the rate in force is raised
+// to at least backlog/d, so a queue that a low rate would hold for minutes is
+// worked off in about d. 0 turns this off.
+func (p *Pacer) SetMaxWait(d time.Duration) { p.maxWait = d }
+
 // SetGovernor shares a total budget with other pacers (before the first Write).
 func (p *Pacer) SetGovernor(g *Governor) { p.gov = g }
 
@@ -105,6 +137,12 @@ func (p *Pacer) burstFor(rate float64) int {
 // effective is the rate in force now: the player's own limit, held down to an equal share of the total.
 func (p *Pacer) effective() float64 {
 	r := math.Float64frombits(p.rate.Load())
+	if r > 0 && p.maxWait > 0 {
+		p.mu.Lock()
+		q := p.qBytes
+		p.mu.Unlock()
+		r = math.Max(r, float64(q)/p.maxWait.Seconds())
+	}
 	if p.gov != nil {
 		if sh := p.gov.share(); r == 0 || sh < r {
 			r = sh
@@ -127,7 +165,11 @@ func (p *Pacer) Write(b []byte) error {
 		return errPacerClosed
 	}
 	p.q = append(p.q, append([]byte(nil), b...))
+	p.qt = append(p.qt, time.Now())
 	p.qBytes += len(b)
+	if p.qBytes > p.maxBack {
+		p.maxBack = p.qBytes
+	}
 	if p.gov != nil {
 		p.gov.join(p, true)
 	}
@@ -166,7 +208,7 @@ func (p *Pacer) Close() error {
 func (p *Pacer) Abort() {
 	p.mu.Lock()
 	p.closed, p.err = true, errPacerClosed
-	p.q, p.prio, p.qBytes = nil, nil, 0
+	p.q, p.qt, p.prio, p.qBytes = nil, nil, nil, 0
 	if p.gov != nil {
 		p.gov.join(p, false)
 	}
@@ -191,13 +233,20 @@ func (p *Pacer) run() {
 			item, p.prio, isPrio = p.prio[0], p.prio[1:], true
 		} else {
 			item, p.q = p.q[0], p.q[1:]
+			d := time.Since(p.qt[0])
+			p.qt = p.qt[1:]
+			p.dwellN++
+			p.dwellSum += d
+			if d > p.dwellMax {
+				p.dwellMax = d
+			}
 		}
 		p.mu.Unlock()
 
 		if err := p.send(item, isPrio); err != nil {
 			p.mu.Lock()
 			p.err = err
-			p.q, p.prio, p.qBytes = nil, nil, 0
+			p.q, p.qt, p.prio, p.qBytes = nil, nil, nil, 0
 			p.cond.Broadcast()
 			p.mu.Unlock()
 			return

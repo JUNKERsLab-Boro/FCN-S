@@ -259,3 +259,31 @@ Same chain as 8.6 with Gate 0.83.4 (checksum verified) and Paper settings read f
 Clean line, 45 s: pacing off spawn 2.45 s, Keep Alive max 1.09 s; paced route spawn 2.50 s, Keep Alive max 1.07 s, 173 of 173 probes answered, order OK, corrupt 0.
 13% loss + 32 ms, 60 s, 2 players, paced route: Keep Alive max 1.82 s and 1.43 s, 424 of 426 probes answered, order OK, corrupt 0. **Throughput cost seen again:** player 2 (spawn 7.5 s) had received only 4,152 of the 34,481 packets the Paper side sent by the end of the 60 s (player 1: 34,723 of 34,746), because bulk is held back while the line is judged bad. The player stays connected, but the world loads slowly. Paced-route lines should therefore be chosen for "would otherwise disconnect", not for general use.
 Not checked: how Gate 0.83.4 changes Paper-side compression (F9S7 reports the chunk packets arrive uncompressed through Gate); that belongs to the production diagnostic build.
+
+### 8.9 F9E5: why paced players load slowly on a lossy line, and what was changed (2026-12-16)
+
+Rig: Gate 0.83.4 (velocity forwarding) + Paper (threshold 256, view 8) in k3s, 13% loss + 32 ms on the player side, 2 players, fixed world (no walking), 60 s, 4 repetitions (8 players per row; medians; spawn/t100/t250/last are seconds to join, to the 100th and 250th chunk, to the last of 329 chunks). The line is not stable: join time alone swings between 3 s and 18 s in every row, RAW included, so differences under about 20% are noise.
+
+| | spawn | t100 | t250 | last chunk | KiB received | Keep Alive max (median / worst) |
+|---|---|---|---|---|---|---|
+| RAW (Gate -> Paper) | 7.8 | 13.9 | 23.4 | 37.6 | 12,387 | 4.95 / 5.88 s |
+| FCN-S v1.0.0-rc1 build (Dec 7) | 3.9 | 10.9 | 20.0 | 34.7 | 12,043 | 5.51 / 7.06 s |
+| NextGen, pacing off | 14.3 | 20.8 | 29.7 | 37.6 | 11,883 | 5.78 / 6.89 s |
+| NextGen, pacing on, rc1 logic | 11.9 | 20.2 | 35.6 | 52.4 | 12,101 | 2.38 / 4.84 s |
+| NextGen, pacing on, this branch | 9.7 | 20.6 | 32.3 | 48.3 | 11,874 | 1.98 / 3.12 s |
+| same, `downlink_max_wait: 15s` (3 reps) | 13.9 | 20.5 | 31.9 | 41.9 | 11,915 | 2.31 / 3.02 s |
+
+(One of eight players on "pacing on, rc1 logic" had not finished by 60 s; all others in all rows did. Bytes are equal because every player gets the same world; the cost of pacing is time, not data.)
+
+What the per-connection trace (`pace trace` log line, new) shows:
+- The whole initial chunk burst (about 1.5-1.6 MiB per player) sits in the pacer queue: peak backlog 1.5-1.65 MiB, queue wait mean 9-17 s, worst 20-42 s. Memory is not a concern (about 1.6 MiB per player, queue limit 16 MiB).
+- The controller's rate swings between its 20 KiB/s floor and about 130 KiB/s with a mean of 45-60 KiB/s; the same line carries about 95 KiB/s without pacing. Probes that arrive late because a segment was lost are read as a queue; that is the over-restraint. "Tick" decreases (a probe unanswered for ~350 ms) are a third to a half of all decreases.
+- The 4,152 of 34,481 packets seen earlier is the same thing caught at 60 s: a backlog still draining at too low a rate. In these runs the two players of one run differed by up to 1.5x in time to the last chunk, not 8x; with no `downlink_total` set there is no cross-player sharing, so each controller reacts to its own loss luck. One run of the earlier size was not reproduced in 14 further paced runs.
+- Healthy line (earlier runs, 40-45 s): no difference in Keep Alive (1.05-1.09 s) and time to join; chunk-load times were within noise except one first-minute run of the paced route (t100 9.1 s vs 5.0 s), consistent with the slow start of the rate.
+
+Changes on this branch (tests pass in k3s; tag `v1.1.0-rc1` is untouched and does NOT contain them):
+1. `pace trace` diagnostics per paced connection: bytes written, peak backlog, queue wait, rate min/mean, decrease counts, a rate/backlog/written series.
+2. After a decrease made because a probe stayed unanswered, the old rate is restored if the answers then arrive in a bunch (a stall that ended), instead of staying low. This fired 0-1 times per run, so **its effect is not demonstrated**; the improvement from 52.4 to 48.3 s above is within noise. It can be removed without loss.
+3. New option `downlink_max_wait` (default off): the rate never falls below backlog / that time. With 15 s the last chunk arrives at 41.9 s instead of 48.3 s and Keep Alive stays at 3.0 s worst. Default off because on a truly slow line it lets the queue grow (it failed the slow-line unit test at 10 s).
+
+What was not changed: the starting rate, the 20 KiB/s floor, fairness across players (`downlink_total` unchanged), and the Origin side. Open: NextGen with pacing off joined slower than RAW and the rc1 build in this rig (median 14.3 s against 7.8 s and 3.9 s, bimodal); cause not found, may be extra round trips of the v3 hello on a lossy line, needs its own runs. Compression state of the production path (F9S7's diagnostic build) is not yet in; the delta design is unchanged until it is.
