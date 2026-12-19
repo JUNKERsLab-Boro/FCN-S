@@ -312,3 +312,28 @@ One worrying value for pacing **off**: a Keep Alive gap of 19.1 s in one of six 
 Server-side cost (Gateway `stats dump`, one run each): per-chunk processing p50 2-24 us, p99 128-224 us, worst 0.7-6.4 ms; L3 p99 192 us; delta apply p99 1.0-1.3 ms (8-10 deltas). Against joins of seconds this is not where time goes. Corrupt 0, delta fails 0, packet order matched in every run compared. With pacing off the Gateway starts no pacer, probe sender or rate controller (Probes 0 in every off run).
 
 Added for diagnosis: `join trace` (Debug level) per connection: tunnel handshake time, first byte up/down, bytes sent to the player at 1, 2, 5, 10 s. Not measured: Paper restart (Paper's own start time dominates), cold-disk effects, a CPU/disk-I/O profile of the Origin, WAN byte totals on a real line, F9S7's compression diagnostics (not received).
+
+### 8.11 F9E7: traffic reduction, restarts, CPU/disk and a 27-minute run (2026-12-19)
+
+Rig: k3s, clean line (no netem), Gate 0.83.4 velocity forwarding, Paper (threshold 256, creative, view 8), one player per join, 3 repetitions (each repetition: fresh Gateway/Origin, NextGen then rc1 build of Dec 7), the same Paper world. "WAN" is what the Origin wrote to the tunnel during the join (`WireOut`), i.e. the traffic that would cross the WireGuard link. Ranges are the three repetitions; medians in the table. The client byte counts (12-15 MiB) are not comparable between rows (the bot loads a few more or fewer chunks), so they are not used.
+
+| join | rc1 WAN KiB (3 runs) | NextGen WAN KiB (3 runs) | NextGen CPU Origin / Gateway (s) | time to 250th chunk rc1 / NextGen (s) |
+|---|---|---|---|---|
+| cold (empty cache) | 2,602 (median) | 2,661 (median) | 0.4 / 0.4 | 6.2 / 6.1 |
+| warm (second join, same processes) | 895 / 1,267 / 1,411 | 603 / 629 / 783 | 0.4 / 0.4 | 5.8 / 5.7 |
+| after the player dug 2,000+ blocks (edit) | 800 / 1,188 / 1,189 | 435 / 498 / 547 | 0.9 / 1.0 | 5.7 / 5.7 |
+| edited world, joined again | 1,058 (median) | 465 (median) | 0.4 / 0.4 | 6.1 / 6.0 |
+| after Paper restart (Paper start 18.5-19.1 s, separate) | 1,338 / 2,390 / 2,484 | 580 / 595 / 675 | 0.4 / 0.4 | 8.7 / 8.7 |
+| after Gateway and Origin restart, cache kept | 926 / 1,063 / 1,117 | 994 / 1,016 / 1,077 | 0.4 / 0.4 | 6.1 / 6.4 |
+
+- Warm joins send 45-55% less over the tunnel than rc1, edited-world joins 55-60% less, after a Paper restart 55-75% less (rc1 varies a lot there). Cold joins are equal (nothing to reuse).
+- **After a Gateway/Origin restart NextGen has no advantage over rc1** (1,016 against 1,063 KiB): the cache and the known-file survive, but the delta bases (the Origin's Lineage, 32 MiB, in memory) do not, so no packet deltas are made until the world has been seen again. A restart costs about one join's worth of the saving. Persisting the Lineage or rebuilding it from the known objects is the way to remove this; not done.
+- Paper's own start (18.5-19.1 s) and the first join after it (spawn 4.4 s on both builds, 250th chunk 8.7 s) are Paper's chunk work; FCN-S added nothing measurable (join with warm FCN-S cache after the restart: the same as rc1).
+- CPU per join is 0.4 s for each of Origin and Gateway (about 7 ticks of 100 Hz of one core a second over 6 s), 0.9-1.0 s on the edit join (delta generation). Disk: the Gateway writes 0.7-2.3 MiB per join (cold 2.2 MiB, warm about 0.9 MiB); the Origin wrote about 0.1 MiB in total; reads after a restart 1.5 MiB (cache reload). Cold and warm joins and edit joins are not slowed by this at the 6 s level.
+- Packet-delta correctness: `delta_fails` 0 and `Corrupt` 0 in all runs; packet order was checked in the 8.x runs, not repeated here.
+
+27-minute run (30 min planned; the two bot clients were killed by their pod's 512 MiB limit at 28 min, not FCN-S): 2 walking players, empty cache at the start, NextGen, no pacing.
+- Gateway memory 14 -> 42 MiB RSS (about 1 MiB a minute, not yet flat), Origin 15 -> 23 MiB. The cache on disk grew 2 -> 15 MiB with the area the bots explored (known-file 34 KiB). Open file descriptors constant (13). CPU about 1 s a minute for each process (about 1.6% of a core for two players).
+- 27 minutes cannot show whether the Gateway's growth levels off or leaks; a run of several hours with a fixed explored area is needed (not done). Gateway stats at the end: 8,236 REF hits (54.6 MB served from cache), 1,443 deltas, 0 failed deltas, 0 REF misses.
+
+Not done in this round, and why: a real WAN path comparison (needs the production route, not approved); the production compression and RAW breakdown (F9S7's diagnostic results had not arrived in the records when this was written); further Adaptive Pacing work (treated as independent, no change this round; 8.9 and 8.10 stand); release-candidate re-cut (tag `v1.1.0-rc1` is unchanged; this branch has the later trace/pacing changes).
