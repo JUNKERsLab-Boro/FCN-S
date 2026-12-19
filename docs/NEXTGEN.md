@@ -287,3 +287,28 @@ Changes on this branch (tests pass in k3s; tag `v1.1.0-rc1` is untouched and doe
 3. New option `downlink_max_wait` (default off): the rate never falls below backlog / that time. With 15 s the last chunk arrives at 41.9 s instead of 48.3 s and Keep Alive stays at 3.0 s worst. Default off because on a truly slow line it lets the queue grow (it failed the slow-line unit test at 10 s).
 
 What was not changed: the starting rate, the 20 KiB/s floor, fairness across players (`downlink_total` unchanged), and the Origin side. Open: NextGen with pacing off joined slower than RAW and the rc1 build in this rig (median 14.3 s against 7.8 s and 3.9 s, bimodal); cause not found, may be extra round trips of the v3 hello on a lossy line, needs its own runs. Compression state of the production path (F9S7's diagnostic build) is not yet in; the delta design is unchanged until it is.
+
+### 8.10 F9E6: is NextGen with pacing off slow to join? (2026-12-19)
+
+Question from 8.9: with pacing off, NextGen joined slower than RAW and the rc1 build in 13% loss runs (median 14.3 s against 7.8 s and 3.9 s). The 8.9 runs always ran the conditions in the same order. Repeated here with the order shuffled in every repetition (Gate 0.83.4 velocity forwarding, Paper threshold 256, k3s, each FCN-S run starts with an empty cache; `w` = the same run again after Gateway and Origin were restarted with the cache and known-file copied over).
+
+| line | players | cond | n | join (median / p95 s) | 100th chunk | 250th chunk | Keep Alive max (median / worst) |
+|---|---|---|---|---|---|---|---|
+| 13% loss + 32 ms | 1 | RAW | 5 | 12.5 / 14.0 | 17.1 | 24.8 | 3.96 / 4.70 |
+| | | rc1 | 5 | 8.2 / 18.6 | 13.8 | 21.2 | 5.21 / 5.96 |
+| | | NextGen off | 5 | 12.5 / 18.0 | 16.9 | 25.9 | 4.87 / 5.58 |
+| | | NextGen on | 5 | 8.1 / 23.0 | 15.3 | 23.8 | 1.89 / 2.91 |
+| 13% loss + 32 ms | 2 | RAW | 6 | 9.1 / 13.8 | 13.8 | 22.0 | 4.36 / 6.70 |
+| | | rc1 | 6 | 8.6 / 14.9 | 13.3 | 22.4 | 4.91 / 6.33 |
+| | | NextGen off | 6 | 5.0 / 8.8 | 9.8 | 16.2 | 5.18 / 19.08 |
+| | | NextGen on | 6 | 13.9 / 24.4 | 20.0 | 34.9 | 2.37 / 3.73 (1 of 6 unfinished at 45 s) |
+| clean | 1 | all seven rows (RAW, rc1, rc1 restarted, off, off restarted, on, on restarted; 3 each) | 3 | 2.0-2.5 | 3.7-4.1 | 5.7-6.1 | 1.06-1.08 |
+| 1 Mbit | 1 | same seven | 2 | 2.0-2.3 | 5.7-7.1 | 12.0-13.7 (only "on" is slower, 13.7) | 3.1-3.4 (on: 1.4-1.5) |
+
+Result: **no join delay from NextGen with pacing off was found.** With the order shuffled, off is not slower than RAW or rc1 (with 2 players it was faster); the 8.9 difference was an ordering/noise effect. Join time on a lossy line is a lottery of lost handshake packets (3 s to 24 s in every row, RAW included), so rows closer than about 2x are not distinguishable at n = 5-6. Warm (restarted with cache) and cold runs join equally fast on clean and 1 Mbit lines; the warm runs sent 16 KB to 4 KB of stored objects and served 260-924 objects from the cache.
+Pacing on: the known cost (8.9) shows again with 2 players (join 13.9 s, 250th chunk 34.9 s against 16-22 s) and 1 Mbit (+1.7 s to the 250th chunk, Keep Alive 1.4 s against 3.3 s).
+One worrying value for pacing **off**: a Keep Alive gap of 19.1 s in one of six 2-player 13%-loss runs (a client kicks at 30 s). Not seen in the other 5 or in the 8.9 runs; the pacer can not be the cause (off has none), so it is plain TCP stalling under loss. It is the case pacing exists for.
+
+Server-side cost (Gateway `stats dump`, one run each): per-chunk processing p50 2-24 us, p99 128-224 us, worst 0.7-6.4 ms; L3 p99 192 us; delta apply p99 1.0-1.3 ms (8-10 deltas). Against joins of seconds this is not where time goes. Corrupt 0, delta fails 0, packet order matched in every run compared. With pacing off the Gateway starts no pacer, probe sender or rate controller (Probes 0 in every off run).
+
+Added for diagnosis: `join trace` (Debug level) per connection: tunnel handshake time, first byte up/down, bytes sent to the player at 1, 2, 5, 10 s. Not measured: Paper restart (Paper's own start time dominates), cold-disk effects, a CPU/disk-I/O profile of the Origin, WAN byte totals on a real line, F9S7's compression diagnostics (not received).

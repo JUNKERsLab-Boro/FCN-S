@@ -270,8 +270,64 @@ type queued struct {
 	p   []byte
 }
 
-func (g *Gateway) handle(cc net.Conn, paced bool) {
+// joinConn counts what passes a player's connection, for the join timeline.
+type joinConn struct {
+	net.Conn
+	t0                 time.Time
+	up, down           atomic.Uint64
+	firstUp, firstDown atomic.Int64 // ns since t0, 0: none yet
+}
+
+func (c *joinConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.up.Add(uint64(n))
+		c.firstUp.CompareAndSwap(0, int64(time.Since(c.t0))+1)
+	}
+	return n, err
+}
+
+func (c *joinConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		c.down.Add(uint64(n))
+		c.firstDown.CompareAndSwap(0, int64(time.Since(c.t0))+1)
+	}
+	return n, err
+}
+
+func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 	g.Stats.Conns.Add(1)
+	jc := &joinConn{Conn: cc0, t0: time.Now()}
+	var cc net.Conn = jc
+	var hsAt time.Duration
+	jsamp := make([]uint64, 0, 24) // bytes sent to the player every 500 ms for the first 12 s
+	jdone := make(chan struct{})
+	go func() {
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		for len(jsamp) < 24 {
+			select {
+			case <-jdone:
+				return
+			case <-t.C:
+				jsamp = append(jsamp, jc.down.Load())
+			}
+		}
+	}()
+	defer func() {
+		close(jdone)
+		at := func(i int) uint64 {
+			if i < len(jsamp) {
+				return jsamp[i]
+			}
+			return 0
+		}
+		g.Logger.Debug("join trace",
+			"hsMs", hsAt.Milliseconds(),
+			"firstUpMs", time.Duration(jc.firstUp.Load()).Milliseconds(), "firstDownMs", time.Duration(jc.firstDown.Load()).Milliseconds(),
+			"down1s", at(1), "down2s", at(3), "down5s", at(9), "down10s", at(19), "downTotal", jc.down.Load(), "upTotal", jc.up.Load())
+	}()
 	tc, err := net.DialTimeout("tcp", g.OriginAddr, 5*time.Second)
 	if err != nil {
 		g.Stats.Errors.Add(1)
@@ -285,6 +341,7 @@ func (g *Gateway) handle(cc net.Conn, paced bool) {
 		g.Logger.Warn("tunnel handshake failed", "err", err)
 		return
 	}
+	hsAt = time.Since(jc.t0)
 	ver := keys.Version
 	var slots *slotTable // L1 (v3)
 	if ver >= 3 {
