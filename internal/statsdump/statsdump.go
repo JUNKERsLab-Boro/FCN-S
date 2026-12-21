@@ -21,6 +21,9 @@ type Runtime struct {
 	HeapInuse  uint64
 	Sys        uint64
 	PauseNs    uint64
+	HeapAlloc  uint64
+	HeapObjs   uint64
+	Goroutines int
 }
 
 // Install starts a goroutine that logs counters() and the runtime on SIGUSR1.
@@ -32,7 +35,7 @@ func Install(logger *slog.Logger, counters func() any) {
 			var m runtime.MemStats
 			runtime.ReadMemStats(&m)
 			tj, _ := json.Marshal(counters())
-			rj, _ := json.Marshal(Runtime{m.NumGC, m.TotalAlloc, m.Mallocs, m.HeapInuse, m.Sys, m.PauseTotalNs})
+			rj, _ := json.Marshal(Runtime{m.NumGC, m.TotalAlloc, m.Mallocs, m.HeapInuse, m.Sys, m.PauseTotalNs, m.HeapAlloc, m.HeapObjects, runtime.NumGoroutine()})
 			logger.Info("stats dump", "tunnel", string(tj), "runtime", string(rj))
 		}
 	}()
