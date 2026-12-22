@@ -135,6 +135,9 @@ Gate 0.83.4, Paper, FCN-S NextGen, one player, 13% loss + 15 ms each way on the 
 | quic-a2f | 2.63 [2.24-3.59] | 8.18 [6.65-11.07] | 2.42 [1.56-2.87] |
 | kcp-a2f | 2.04 [2.03-2.12] | 5.92 [5.85-5.95] | 1.22 [1.08-1.23] |
 
+## Phase 10: 30-minute reconnect run (quic+a2f)
+33 sequential joins, nothing restarted (`soak-quic-a2f-30min.log`). All 33 spawned and loaded 329 chunks; `delta_fails` 0, `ref_misses` 0. Sidecar RSS 4.1-4.3 MB and fds 8/9, flat. Origin RSS 12 to 15 MB, Gateway 12 to 18 MB, still rising at the end (cache growth or leak not separated; see NEXTGEN.md on the same question). The server sidecar logs `connection lost: closed by peer: 0` once per session: the QUIC client drops the connection on close without draining, so the last bytes of a session can be lost. Fix before any further use.
+
 ## Verdict (so far)
 - **Do not adopt A2F.** It gives no measured network benefit; QUIC alone already includes reviewed encryption and is faster than TCP under loss.
 - Worth continuing: **FCN-S over QUIC** (without A2F). KCP only if congestion control is turned on and measured again.

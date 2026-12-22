@@ -1,0 +1,37 @@
+sh: can't kill pid 2904: No such process
+1797940241 join=1 spawn=2.363 t250=6.128 chunks=329 | server=4208/8 client=4280/9 -c=11912/7 -c=11964/9 
+1797940295 join=2 spawn=2.185 t250=5.943 chunks=329 | server=4212/8 client=4280/9 -c=14268/7 -c=13768/9 
+1797940350 join=3 spawn=1.875 t250=5.598 chunks=329 | server=4236/8 client=4284/9 -c=13936/7 -c=14712/9 
+1797940405 join=4 spawn=2.144 t250=5.911 chunks=329 | server=4236/8 client=4288/9 -c=13760/7 -c=14840/9 
+1797940460 join=5 spawn=1.831 t250=5.543 chunks=329 | server=4240/8 client=4288/9 -c=13736/7 -c=14880/9 
+1797940514 join=6 spawn=1.826 t250=5.561 chunks=329 | server=4244/8 client=4300/9 -c=14356/7 -c=15332/9 
+1797940568 join=7 spawn=2.141 t250=5.917 chunks=329 | server=4244/8 client=4300/9 -c=13712/7 -c=15848/9 
+1797940623 join=8 spawn=2.152 t250=5.946 chunks=329 | server=4244/8 client=4300/9 -c=13704/7 -c=15888/9 
+1797940677 join=9 spawn=1.762 t250=5.537 chunks=329 | server=4244/8 client=4300/9 -c=14152/7 -c=15912/9 
+1797940732 join=10 spawn=2.176 t250=5.933 chunks=329 | server=4244/8 client=4300/9 -c=13760/7 -c=15940/9 
+1797940786 join=11 spawn=2.145 t250=5.93 chunks=329 | server=4248/8 client=4304/9 -c=14084/7 -c=16028/9 
+1797940841 join=12 spawn=2.883 t250=6.553 chunks=329 | server=4248/8 client=4304/9 -c=13836/7 -c=16264/9 
+1797940895 join=13 spawn=1.74 t250=5.538 chunks=329 | server=4248/8 client=4304/9 -c=14204/7 -c=16264/9 
+1797940950 join=14 spawn=1.793 t250=5.503 chunks=329 | server=4252/8 client=4308/9 -c=14192/7 -c=16692/9 
+1797941004 join=15 spawn=2.154 t250=5.938 chunks=329 | server=4256/8 client=4308/9 -c=14048/7 -c=16692/9 
+1797941059 join=16 spawn=2.126 t250=5.898 chunks=329 | server=4256/8 client=4308/9 -c=14320/7 -c=16708/9 
+1797941113 join=17 spawn=1.795 t250=5.545 chunks=329 | server=4256/8 client=4308/9 -c=14348/7 -c=16720/9 
+1797941168 join=18 spawn=2.14 t250=5.902 chunks=329 | server=4268/8 client=4308/9 -c=14044/7 -c=16748/9 
+1797941222 join=19 spawn=2.143 t250=5.912 chunks=329 | server=4268/8 client=4308/9 -c=14228/7 -c=16760/9 
+1797941277 join=20 spawn=2.151 t250=5.914 chunks=329 | server=4268/8 client=4308/9 -c=14216/7 -c=16800/9 
+1797941332 join=21 spawn=1.784 t250=5.557 chunks=329 | server=4272/8 client=4308/9 -c=14436/7 -c=17260/9 
+1797941386 join=22 spawn=1.783 t250=5.562 chunks=329 | server=4272/8 client=4308/9 -c=14640/7 -c=17268/9 
+1797941441 join=23 spawn=2.211 t250=5.981 chunks=329 | server=4276/8 client=4308/9 -c=14168/7 -c=17768/9 
+1797941495 join=24 spawn=1.764 t250=5.54 chunks=329 | server=4276/8 client=4308/9 -c=14028/7 -c=17780/9 
+1797941549 join=25 spawn=1.801 t250=5.541 chunks=329 | server=4276/8 client=4308/9 -c=14056/7 -c=17780/9 
+1797941604 join=26 spawn=2.156 t250=6.002 chunks=329 | server=4276/8 client=4308/9 -c=14208/7 -c=17792/9 
+1797941659 join=27 spawn=1.847 t250=5.46 chunks=329 | server=4276/8 client=4308/9 -c=14696/7 -c=17792/9 
+1797941713 join=28 spawn=2.215 t250=5.992 chunks=329 | server=4276/8 client=4308/9 -c=14536/7 -c=17800/9 
+1797941768 join=29 spawn=1.88 t250=5.553 chunks=329 | server=4280/8 client=4308/9 -c=14620/7 -c=17800/9 
+1797941822 join=30 spawn=2.197 t250=5.9 chunks=329 | server=4280/8 client=4308/9 -c=14156/7 -c=17836/9 
+1797941877 join=31 spawn=1.76 t250=5.519 chunks=329 | server=4280/8 client=4308/9 -c=13700/7 -c=18252/9 
+1797941931 join=32 spawn=2.223 t250=5.843 chunks=658 | server=4280/8 client=4308/9 -c=13616/7 -c=18284/9 
+1797941986 join=33 spawn=2.19 t250=5.936 chunks=329 | server=4280/8 client=4308/9 -c=15016/7 -c=18320/9 
+     33 session: connection lost: closed by peer: 0
+conns=33 ref_misses=0 delta_fails=0 
+DONE
