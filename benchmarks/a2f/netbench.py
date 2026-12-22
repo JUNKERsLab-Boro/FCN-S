@@ -4,7 +4,7 @@ Origin streams SIZE bytes in 8 KiB frames; the client pings every 0.5 s and the 
 import asyncio, hashlib, json, os, random, struct, subprocess, sys, time
 
 BIN = os.environ.get('BIN', '/work/fcn/target/release/a2f-fcn')
-SIZE, CHUNK, LIMIT = 2 << 20, 8192, 120
+SIZE, CHUNK, LIMIT = 2 << 20, 8192, 150
 ORIGIN, SRV, CLI = 9000, 9100, 9200
 NET = {  # one-way netem args; both directions of the sidecar port pass through it
     'rtt30': 'delay 15ms',
@@ -50,17 +50,21 @@ async def r_ready(pings):
 
 async def client(port, outage):
     t0 = time.monotonic(); r, w = await asyncio.open_connection('127.0.0.1', port)
+    sent = 0
     async def pinger():
-        while True: w.write(struct.pack('>d', time.monotonic())); await asyncio.sleep(0.5)
+        nonlocal sent
+        while got < SIZE: w.write(struct.pack('>d', time.monotonic())); sent += 1; await asyncio.sleep(0.5)
     p = asyncio.create_task(pinger()); h = hashlib.sha256(); got = 0; rtts = []; first = None; gap = 0; last = None; cut = False
-    res = {}
+    res = {}; done_at = None
     try:
         async with asyncio.timeout(LIMIT):
-            while got < SIZE:
+            while got < SIZE or len(rtts) < sent:  # late pongs count too
                 t, n = struct.unpack('>cI', await r.readexactly(5)); b = await r.readexactly(n); now = time.monotonic()
                 first = first or now - t0; gap = max(gap, now - (last or now)); last = now
                 if t == b'P': rtts.append(now - struct.unpack('>d', b)[0])
-                else: h.update(b); got += n
+                else:
+                    h.update(b); got += n
+                    if got >= SIZE: done_at = time.monotonic() - t0
                 if outage and not cut and got > SIZE // 3:
                     cut = True
                     sh('tc qdisc change dev lo parent 1:4 handle 40: netem loss 100%')
@@ -68,7 +72,7 @@ async def client(port, outage):
     except Exception as e: res['error'] = type(e).__name__
     p.cancel(); w.close(); rtts.sort()
     q = lambda f: round(rtts[min(len(rtts) - 1, int(len(rtts) * f))] * 1000, 1) if rtts else None
-    res.update(done=got >= SIZE and h.digest() == hashlib.sha256(DATA).digest(), bytes=got, secs=round(time.monotonic() - t0, 3),
+    res.update(done=got >= SIZE and h.digest() == hashlib.sha256(DATA).digest(), bytes=got, secs=round(done_at or time.monotonic() - t0, 3), pings_sent=sent,
                first_ms=round((first or 0) * 1000, 1), stall_ms=round(gap * 1000), pings=len(rtts), ping_p50=q(.5), ping_p95=q(.95), ping_p99=q(.99), ping_max=q(1))
     return res
 
