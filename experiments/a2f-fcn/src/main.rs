@@ -1,5 +1,8 @@
 //! TCP sidecar: client listens for the FCN-S Gateway, server dials the FCN-S Origin.
 //! `--crypto none` is for isolated lab networks only.
+mod cc;
+mod ctl;
+mod dg;
 mod orig;
 mod par;
 mod record;
@@ -18,7 +21,7 @@ const HS_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_SESSIONS: usize = 256;
 
 #[derive(Clone)]
-struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, bbr: bool, window: Option<u32> }
+struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool }
 
 fn split<S: AsyncRead + AsyncWrite + Send + 'static>(s: S) -> (R, W) { let (r, w) = tokio::io::split(s); (Box::new(r), Box::new(w)) }
 fn tcp(s: TcpStream, window: Option<u32>) -> (R, W) {
@@ -30,7 +33,7 @@ fn tcp(s: TcpStream, window: Option<u32>) -> (R, W) {
 fn kcp_cfg() -> KcpConfig { KcpConfig { nodelay: KcpNoDelayConfig::fastest(), wnd_size: (512, 512), stream: true, ..Default::default() } }
 fn quic_transport(cfg: &Cfg) -> Arc<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
-    if cfg.bbr { t.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default())); }
+    t.congestion_controller_factory(Arc::new(cc::Factory(cfg.cc)));
     if let Some(n) = cfg.window { t.send_window(n.into()); t.stream_receive_window(n.into()); }
     t.keep_alive_interval(Some(Duration::from_secs(5)));
     t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
@@ -91,7 +94,7 @@ async fn plain(mut r: R, mut w: W) -> Result<()> {
 }
 /// local is the FCN-S side, (nr, nw) the network side.
 async fn session(local: TcpStream, mut nr: R, mut nw: W, cfg: Cfg) -> Result<()> {
-    let (lr, lw) = tcp(local, cfg.window);
+    let (lr, lw) = tcp(local, cfg.window.or(cfg.dynq.then_some(65536)));
     match cfg.psk {
         None => { tokio::try_join!(plain(lr, nw), plain(nr, lw))?; }
         Some(psk) if cfg.orig => {
@@ -115,6 +118,11 @@ async fn parity(local: TcpStream, r: Vec<R>, w: Vec<W>, cfg: &Cfg) -> Result<()>
 }
 /// Dropping a QUIC connection discards unacknowledged tail bytes; wait for the peer to close first.
 async fn linger(c: &quinn::Connection) { let _ = tokio::time::timeout(Duration::from_secs(5), c.closed()).await; }
+
+fn helpers(c: &quinn::Connection, cfg: &Cfg) {
+    if cfg.kick { tokio::task::spawn_local(cc::kick(c.clone())); }
+    if cfg.dynq { tokio::task::spawn_local(cc::dynamic_queue(c.clone())); }
+}
 
 async fn client(cfg: Cfg) -> Result<()> {
     let l = TcpListener::bind(cfg.listen).await?;
@@ -140,10 +148,26 @@ async fn client(cfg: Cfg) -> Result<()> {
                     "kcp" => { let (r, w) = split(KcpStream::connect(&kcp_cfg(), cfg.connect).await?); session(local, r, w, cfg).await }
                     "quic" => {
                         let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
-                        let (w, r) = conn.open_bi().await?;
-                        session(local, Box::new(r), Box::new(w), cfg).await?;
+                        helpers(&conn, &cfg);
+                        let (mut w, r) = conn.open_bi().await?;
+                        if cfg.frames {
+                            ensure!(cfg.psk.is_none(), "--frames takes --crypto none");
+                            let (mut lr, lw) = local.into_split();
+                            let up = async { tokio::io::copy(&mut lr, &mut w).await?; w.finish()?; anyhow::Ok(()) };
+                            let down = async { let c2 = conn.accept_uni().await?; ctl::merge(r, c2, lw).await };
+                            tokio::try_join!(up, down)?;
+                        } else {
+                            session(local, Box::new(r), Box::new(w), cfg).await?;
+                        }
                         linger(&conn).await;
                         Ok(())
+                    }
+                    "quicdg" => {
+                        let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
+                        helpers(&conn, &cfg);
+                        let (mut w, r) = conn.open_bi().await?;
+                        w.write_all(&[1]).await?; // makes the stream visible to the peer
+                        dg::run(&conn, local, w, r).await
                     }
                     "quicpar" => {
                         let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
@@ -182,7 +206,7 @@ async fn server(cfg: Cfg) -> Result<()> {
             let mut l = KcpListener::bind(kcp_cfg(), cfg.listen).await?;
             loop { let (s, _) = l.accept().await?; let p = limit.clone().acquire_owned().await?; let (r, w) = split(s); serve!(p, r, w) }
         }
-        "quic" | "quicpar" => {
+        "quic" | "quicpar" | "quicdg" => {
             let ck = rcgen::generate_simple_self_signed(vec!["a2f-fcn".into()])?;
             std::fs::write(&cfg.cert, ck.cert.der())?;
             let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.key_pair.serialize_der().into());
@@ -196,6 +220,13 @@ async fn server(cfg: Cfg) -> Result<()> {
                     let _permit = p;
                     let run = async {
                         let conn = inc.await?;
+                        helpers(&conn, &cfg);
+                        if cfg.transport == "quicdg" {
+                            let (w, mut r) = conn.accept_bi().await?;
+                            r.read_u8().await?;
+                            let local = TcpStream::connect(cfg.connect).await?;
+                            return dg::run(&conn, local, w, r).await;
+                        }
                         if cfg.transport == "quicpar" {
                             let (mut r, mut w): (Vec<R>, Vec<W>) = (vec![], vec![]);
                             for _ in 0..3 { let (s, x) = conn.accept_bi().await?; w.push(Box::new(s)); r.push(Box::new(x)); }
@@ -204,7 +235,15 @@ async fn server(cfg: Cfg) -> Result<()> {
                         } else {
                             let (w, r) = conn.accept_bi().await?;
                             let local = TcpStream::connect(cfg.connect).await?;
-                            session(local, Box::new(r), Box::new(w), cfg).await?;
+                            if cfg.frames {
+                                let (lr, mut lw) = local.into_split();
+                                let mut r = r;
+                                let up = async { tokio::io::copy(&mut r, &mut lw).await?; lw.shutdown().await?; anyhow::Ok(()) };
+                                let down = async { let c2 = conn.open_uni().await?; ctl::split(lr, w, c2).await };
+                                tokio::try_join!(up, down)?;
+                            } else {
+                                session(local, Box::new(r), Box::new(w), cfg).await?;
+                            }
                         }
                         linger(&conn).await;
                         anyhow::Ok(())
@@ -225,7 +264,7 @@ async fn main() -> Result<()> { tokio::task::LocalSet::new().run_until(run()).aw
 async fn run() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
-    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc bbr] [--window KiB]";
+    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|quicdg|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc cubic|bbr|newreno|adaptive|bbr-reset] [--window KiB] [--kick] [--frames] [--dyn]";
     let server_mode = match a.first().map(String::as_str) { Some("server") => true, Some("client") => false, _ => bail!(usage) };
     let crypto = get("--crypto").context(usage)?;
     let psk = match crypto.as_str() {
@@ -240,7 +279,10 @@ async fn run() -> Result<()> {
         transport: get("--transport").context(usage)?,
         psk,
         orig: crypto == "orig",
-        bbr: get("--cc").as_deref() == Some("bbr"),
+        cc: match get("--cc").as_deref() { None | Some("cubic") => cc::Mode::Cubic, Some("bbr") => cc::Mode::Bbr, Some("newreno") => cc::Mode::NewReno, Some("adaptive") => cc::Mode::Adaptive, Some("bbr-reset") => cc::Mode::BbrReset, _ => bail!(usage) },
+        kick: a.iter().any(|x| x == "--kick"),
+        frames: a.iter().any(|x| x == "--frames"),
+        dynq: a.iter().any(|x| x == "--dyn"),
         window: get("--window").map(|v| v.parse::<u32>().map(|k| k * 1024)).transpose()?,
         cert: get("--cert").unwrap_or_else(|| "quic-cert.der".into()),
     };

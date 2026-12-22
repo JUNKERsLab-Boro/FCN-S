@@ -18,11 +18,16 @@ NET = {  # one-way netem args; both directions of the sidecar port pass through 
     'rtt30-loss20': 'delay 15ms loss 20%',
     'rtt200-loss13': 'delay 100ms loss 13% limit 10000',
     'rtt30-256k': 'delay 15ms rate 256kbit limit 50',
+    **{f'rtt30-outage{n}s': 'delay 15ms rate 5mbit limit 200' for n in (5, 8, 12, 15)},
+    'step-bw': 'delay 15ms rate 10mbit limit 100', 'step-rtt': 'delay 15ms rate 5mbit limit 200',  # changed mid-transfer, see STEP
+    'multi4-5mbit': 'delay 15ms rate 5mbit limit 100', 'multi8-10mbit-loss1': 'delay 15ms rate 10mbit loss 1% limit 200',
     'fair-2mbit': 'delay 15ms rate 2mbit limit 100',
     'fair-loss1': 'delay 15ms rate 10mbit loss 1% limit 100',
 }
+STEP = {'step-bw': 'delay 15ms rate 1mbit limit 100', 'step-rtt': 'delay 150ms rate 5mbit limit 200'}
 # name: transport, crypto, extra flags. 'bq' = bounded queue (64 KiB at sidecar and origin)
-EXTRA = {'bbr': ['--cc', 'bbr'], 'bq': ['--window', '64']}
+EXTRA = {'bbr': ['--cc', 'bbr'], 'bq': ['--window', '64'], 'reno': ['--cc', 'newreno'], 'adapt': ['--cc', 'adaptive'],
+         'rst': ['--cc', 'bbr-reset'], 'kick': ['--kick'], 'ctl': ['--frames'], 'dyn': ['--dyn']}
 VARIANTS = os.environ.get('VARIANTS', 'tcp-none,quic-none,quic-orig,quic-a2f,quic-none-bbr,quic-none-bq,quic-none-bbr-bq,quicpar-none,quicpar-none-bbr').split(',')
 
 def sh(c): return subprocess.run(c, shell=True, check=True, capture_output=True, text=True).stdout
@@ -45,8 +50,10 @@ async def origin(r, w):
         while True: pings.append(await r.readexactly(8))
     t = asyncio.create_task(reader()); off = 0
     try:
-        await r_ready(pings)
+        await r_ready(pings); chat_at = time.monotonic()
         while True:
+            if w.is_closing(): break
+            if time.monotonic() >= chat_at: chat_at += 1; w.write(b'C' + struct.pack('>Id', 8, time.monotonic()))
             if len(pings) > 0 and pings[0] is not None:
                 p = pings.pop(0); w.write(b'P' + struct.pack('>I', 8) + p)
             elif off < SIZE:
@@ -65,17 +72,20 @@ async def client(port, outage):
         nonlocal sent
         while got < SIZE: w.write(struct.pack('>d', time.monotonic())); sent += 1; await asyncio.sleep(0.5)
     p = asyncio.create_task(pinger()); h = hashlib.sha256(); got = 0; rtts = []; first = None; gap = 0; last = None; cut = False
-    res = {}; done_at = None
+    res = {}; done_at = None; chats = []
     try:
         async with asyncio.timeout(LIMIT):
             while got < SIZE or len(rtts) < sent:  # late pongs count too
                 t, n = struct.unpack('>cI', await r.readexactly(5)); b = await r.readexactly(n); now = time.monotonic()
                 first = first or now - t0; gap = max(gap, now - (last or now)); last = now
-                if t == b'P': rtts.append(now - struct.unpack('>d', b)[0])
+                if t == b'C': chats.append(now - struct.unpack('>d', b)[0])
+                elif t == b'P': rtts.append(now - struct.unpack('>d', b)[0])
                 else:
                     h.update(b); got += n
                     if got >= SIZE: done_at = time.monotonic() - t0
-                if outage and not cut and got > SIZE // 3:
+                if outage in STEP and not cut and got > SIZE // 3:
+                    cut = True; sh(f'tc qdisc change dev lo parent 1:4 handle 40: netem {STEP[outage]}')
+                if outage and 'outage' in outage and not cut and got > SIZE // 3:
                     cut = True
                     sh('tc qdisc change dev lo parent 1:4 handle 40: netem loss 100%')
                     asyncio.get_running_loop().call_later(int(outage.split('outage')[1][:-1]), sh, f'tc qdisc change dev lo parent 1:4 handle 40: netem {NET[outage]}')
@@ -83,7 +93,8 @@ async def client(port, outage):
     p.cancel(); w.close(); rtts.sort()
     q = lambda f: round(rtts[min(len(rtts) - 1, int(len(rtts) * f))] * 1000, 1) if rtts else None
     res.update(done=got >= SIZE and h.digest() == hashlib.sha256(DATA).digest(), bytes=got, secs=round(done_at or time.monotonic() - t0, 3), pings_sent=sent,
-               first_ms=round((first or 0) * 1000, 1), stall_ms=round(gap * 1000), pings=len(rtts), ping_p50=q(.5), ping_p95=q(.95), ping_p99=q(.99), ping_max=q(1))
+               first_ms=round((first or 0) * 1000, 1), stall_ms=round(gap * 1000), pings=len(rtts), ping_p50=q(.5), ping_p95=q(.95), ping_p99=q(.99), ping_max=q(1),
+               chat_p95=round(sorted(chats)[int(len(chats) * .95)] * 1000, 1) if chats else None)
     return res
 
 def start(variant, srv, cli):
@@ -112,14 +123,19 @@ def proc(pid):
 
 async def run(variant, cond):
     global BOUND
-    BOUND = 'bq' in variant.split('-')
+    BOUND = bool({'bq', 'dyn'} & set(variant.split('-')))
     procs, port = [], ORIGIN
     if variant != 'direct':
         procs = start(variant, SRV, CLI); await asyncio.sleep(0.4)
         port = CLI
     try:
         netem(NET[cond], SRV if procs else ORIGIN)
-        res = await client(port, cond if 'outage' in cond else None)
+        if cond.startswith('multi'):
+            n = int(cond[5:].split('-')[0]); all_ = await asyncio.gather(*(client(port, None) for _ in range(n)))
+            rate = [a['bytes'] / a['secs'] for a in all_]
+            res = dict(done=all(a['done'] for a in all_), players=n, secs=max(a['secs'] for a in all_), jain=round(sum(rate) ** 2 / (n * sum(x * x for x in rate)), 4),
+                       ping_p95=max(a['ping_p95'] or LIMIT * 1000 for a in all_), chat_p95=max(a['chat_p95'] or 0 for a in all_), stall_ms=max(a['stall_ms'] for a in all_))
+        else: res = await client(port, cond if 'outage' in cond or cond in STEP else None)
         res['wire_bytes'], res['drops'] = wire()
         if procs:
             res['cpu_s'] = round(sum(proc(p.pid)[0] for p in procs), 2); res['hwm_kb'] = max(proc(p.pid)[1] for p in procs)
