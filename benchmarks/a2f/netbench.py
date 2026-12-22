@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Join-like transfer through the a2f-fcn sidecar under netem on lo. Run as root in a disposable pod only.
+Origin streams SIZE bytes in 8 KiB frames; the client pings every 0.5 s and the pong queues behind the bulk (KeepAlive behind chunks)."""
+import asyncio, hashlib, json, os, random, struct, subprocess, sys, time
+
+BIN = os.environ.get('BIN', '/work/fcn/target/release/a2f-fcn')
+SIZE, CHUNK, LIMIT = 2 << 20, 8192, 120
+ORIGIN, SRV, CLI = 9000, 9100, 9200
+NET = {  # one-way netem args; both directions of the sidecar port pass through it
+    'rtt30': 'delay 15ms',
+    'rtt30-1mbit': 'delay 15ms rate 1mbit limit 100',
+    'rtt30-loss13': 'delay 15ms loss 13%',
+    'rtt400': 'delay 200ms limit 10000',
+    'rtt30-burst': 'delay 15ms loss gemodel 2% 25% 70% 0.1%',
+    'bloat-1mbit': 'delay 15ms rate 1mbit limit 2000',
+    'rtt30-outage3s': 'delay 15ms rate 5mbit limit 200',
+}
+VARIANTS = ['direct', 'tcp-none', 'tcp-orig', 'tcp-a2f', 'quic-none', 'quic-orig', 'quic-a2f', 'kcp-none', 'kcp-orig', 'kcp-a2f']
+
+def sh(c): return subprocess.run(c, shell=True, check=True, capture_output=True, text=True).stdout
+def netem(args, port):
+    sh('tc qdisc del dev lo root 2>/dev/null || true')
+    sh('tc qdisc add dev lo root handle 1: prio bands 4 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0')
+    sh(f'tc qdisc add dev lo parent 1:4 handle 40: netem {args}')
+    for d in ('sport', 'dport'):
+        sh(f'tc filter add dev lo parent 1: protocol ip u32 match ip {d} {port} 0xffff flowid 1:4')
+def wire():  # bytes (L2 frames incl. IP/UDP/TCP headers) and drops that went through netem
+    for q in json.loads(sh('tc -s -j qdisc show dev lo')):
+        if q['kind'] == 'netem': return q['bytes'], q['drops']
+
+DATA = random.Random(1).randbytes(SIZE)
+async def origin(r, w):
+    pings = []
+    async def reader():
+        while True: pings.append(await r.readexactly(8))
+    t = asyncio.create_task(reader()); off = 0
+    try:
+        await r_ready(pings)
+        while True:
+            if len(pings) > 0 and pings[0] is not None:
+                p = pings.pop(0); w.write(b'P' + struct.pack('>I', 8) + p)
+            elif off < SIZE:
+                c = DATA[off:off + CHUNK]; off += len(c); w.write(b'D' + struct.pack('>I', len(c)) + c)
+            else: await asyncio.sleep(0.01); continue
+            await w.drain()
+    except (ConnectionError, asyncio.IncompleteReadError): pass
+    finally: t.cancel(); w.close()
+async def r_ready(pings):
+    while not pings: await asyncio.sleep(0.001)
+
+async def client(port, outage):
+    t0 = time.monotonic(); r, w = await asyncio.open_connection('127.0.0.1', port)
+    async def pinger():
+        while True: w.write(struct.pack('>d', time.monotonic())); await asyncio.sleep(0.5)
+    p = asyncio.create_task(pinger()); h = hashlib.sha256(); got = 0; rtts = []; first = None; gap = 0; last = None; cut = False
+    res = {}
+    try:
+        async with asyncio.timeout(LIMIT):
+            while got < SIZE:
+                t, n = struct.unpack('>cI', await r.readexactly(5)); b = await r.readexactly(n); now = time.monotonic()
+                first = first or now - t0; gap = max(gap, now - (last or now)); last = now
+                if t == b'P': rtts.append(now - struct.unpack('>d', b)[0])
+                else: h.update(b); got += n
+                if outage and not cut and got > SIZE // 3:
+                    cut = True
+                    sh('tc qdisc change dev lo parent 1:4 handle 40: netem loss 100%')
+                    asyncio.get_running_loop().call_later(3, sh, f'tc qdisc change dev lo parent 1:4 handle 40: netem {NET[outage]}')
+    except Exception as e: res['error'] = type(e).__name__
+    p.cancel(); w.close(); rtts.sort()
+    q = lambda f: round(rtts[min(len(rtts) - 1, int(len(rtts) * f))] * 1000, 1) if rtts else None
+    res.update(done=got >= SIZE and h.digest() == hashlib.sha256(DATA).digest(), bytes=got, secs=round(time.monotonic() - t0, 3),
+               first_ms=round((first or 0) * 1000, 1), stall_ms=round(gap * 1000), pings=len(rtts), ping_p50=q(.5), ping_p95=q(.95), ping_p99=q(.99), ping_max=q(1))
+    return res
+
+def proc(pid):
+    f = open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()
+    rss = next(l for l in open(f'/proc/{pid}/status') if l.startswith('VmHWM')).split()[1]
+    return (int(f[11]) + int(f[12])) / os.sysconf('SC_CLK_TCK'), int(rss)
+
+async def run(variant, cond):
+    procs, port = [], ORIGIN
+    if variant != 'direct':
+        tr, cr = variant.split('-')
+        for mode, listen, conn in (('server', SRV, ORIGIN), ('client', CLI, SRV)):
+            procs.append(subprocess.Popen([BIN, mode, '--listen', f'127.0.0.1:{listen}', '--connect', f'127.0.0.1:{conn}', '--transport', tr, '--crypto', cr, '--psk-file', '/tmp/psk', '--cert', '/tmp/cert.der'], stderr=subprocess.PIPE))
+            await asyncio.sleep(0.4)
+        port = CLI
+    try:
+        netem(NET[cond], SRV if procs else ORIGIN)
+        res = await client(port, cond if 'outage' in cond else None)
+        res['wire_bytes'], res['drops'] = wire()
+        if procs:
+            res['cpu_s'] = round(sum(proc(p.pid)[0] for p in procs), 2); res['hwm_kb'] = max(proc(p.pid)[1] for p in procs)
+    finally:
+        for p in procs: p.kill()
+        errs = [p.communicate()[1].decode()[:200] for p in procs]
+        sh('tc qdisc del dev lo root 2>/dev/null || true')
+    if not res['done']: res['stderr'] = errs
+    return res
+
+async def main():
+    open('/tmp/psk', 'wb').write(os.urandom(32))
+    # segmentation offloads would hand netem 64 KiB super-packets and favour TCP
+    sh('ip link set lo mtu 1500; ethtool -K lo tso off gso off gro off tx-udp-segmentation off')
+    srv = await asyncio.start_server(origin, '127.0.0.1', ORIGIN)
+    conds = sys.argv[1].split(',') if len(sys.argv) > 1 else list(NET)
+    for rep in range(int(os.environ.get('REPS', 3))):
+        for cond in conds:
+            for v in random.sample(VARIANTS, len(VARIANTS)):
+                print(json.dumps(dict(cond=cond, variant=v, rep=rep, **await run(v, cond))), flush=True)
+    srv.close()
+asyncio.run(main())

@@ -1,0 +1,208 @@
+//! TCP sidecar: client listens for the FCN-S Gateway, server dials the FCN-S Origin.
+//! `--crypto none` is for isolated lab networks only.
+mod orig;
+mod record;
+
+use anyhow::{bail, ensure, Context, Result};
+use record::{Half, MAX_BODY, MAX_PLAIN};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_kcp::{KcpConfig, KcpListener, KcpNoDelayConfig, KcpStream};
+
+type R = Box<dyn AsyncRead + Unpin + Send>;
+type W = Box<dyn AsyncWrite + Unpin + Send>;
+const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
+const HS_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_SESSIONS: usize = 256;
+
+#[derive(Clone)]
+struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String }
+
+fn split<S: AsyncRead + AsyncWrite + Send + 'static>(s: S) -> (R, W) { let (r, w) = tokio::io::split(s); (Box::new(r), Box::new(w)) }
+fn tcp(s: TcpStream) -> (R, W) { let _ = s.set_nodelay(true); split(s) }
+fn kcp_cfg() -> KcpConfig { KcpConfig { nodelay: KcpNoDelayConfig::fastest(), wnd_size: (512, 512), stream: true, ..Default::default() } }
+fn quic_transport() -> Arc<quinn::TransportConfig> {
+    let mut t = quinn::TransportConfig::default();
+    t.keep_alive_interval(Some(Duration::from_secs(5)));
+    t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
+    Arc::new(t)
+}
+async fn send_msg(w: &mut W, m: &[u8]) -> Result<()> { w.write_all(&(m.len() as u16).to_be_bytes()).await?; w.write_all(m).await?; w.flush().await?; Ok(()) }
+async fn recv_msg(r: &mut R) -> Result<Vec<u8>> {
+    let n = r.read_u16().await? as usize; ensure!(n <= 128, "handshake message too long");
+    let mut m = vec![0; n]; r.read_exact(&mut m).await?; Ok(m)
+}
+/// Noise NNpsk0: mutual proof of the pre-shared key plus ephemeral X25519. Returns (tx, rx).
+async fn handshake(r: &mut R, w: &mut W, psk: &[u8; 32], server: bool) -> Result<(Half, Half)> {
+    let b = snow::Builder::new(NOISE.parse()?).psk(0, psk);
+    let mut hs = if server { b.build_responder()? } else { b.build_initiator()? };
+    let (mut out, mut tmp) = ([0u8; 128], [0u8; 128]);
+    if server {
+        hs.read_message(&recv_msg(r).await?, &mut tmp)?;
+        let n = hs.write_message(&[], &mut out)?; send_msg(w, &out[..n]).await?;
+    } else {
+        let n = hs.write_message(&[], &mut out)?; send_msg(w, &out[..n]).await?;
+        hs.read_message(&recv_msg(r).await?, &mut tmp)?;
+    }
+    let (a, b) = hs.dangerously_get_raw_split(); // a: initiator to responder
+    Ok(if server { (Half::new(&b), Half::new(&a)) } else { (Half::new(&a), Half::new(&b)) })
+}
+enum Seal { Fcn(Half), Orig(orig::Tx) }
+enum Open { Fcn(Half), Orig(orig::Rx) }
+async fn sealing(mut r: R, mut w: W, mut h: Seal) -> Result<()> {
+    let (mut buf, mut out) = (vec![0; MAX_PLAIN], Vec::new());
+    loop {
+        let n = r.read(&mut buf).await?;
+        if n == 0 { break }
+        out.clear();
+        match &mut h { Seal::Fcn(h) => h.seal(&buf[..n], &mut out), Seal::Orig(t) => t.seal(&buf[..n], &mut out)? }
+        w.write_all(&out).await?; w.flush().await?;
+    }
+    w.shutdown().await?; Ok(())
+}
+async fn opening(mut r: R, mut w: W, mut h: Open) -> Result<()> {
+    let mut rec = Vec::with_capacity(MAX_BODY);
+    loop {
+        let n = match r.read_u32().await { Ok(n) => n as usize, Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break, Err(e) => return Err(e.into()) };
+        ensure!(n <= MAX_BODY + 128, "record too long"); // upstream packets carry up to 64 bytes more
+        rec.resize(n, 0); r.read_exact(&mut rec).await?;
+        let p = match &mut h { Open::Fcn(h) => h.open(&rec)?, Open::Orig(o) => o.open(&rec)? };
+        if let Some(p) = p { w.write_all(&p).await?; w.flush().await?; }
+    }
+    w.shutdown().await?; Ok(())
+}
+async fn plain(mut r: R, mut w: W) -> Result<()> {
+    let mut buf = vec![0; MAX_PLAIN];
+    loop {
+        let n = r.read(&mut buf).await?;
+        if n == 0 { break }
+        w.write_all(&buf[..n]).await?; w.flush().await?;
+    }
+    w.shutdown().await?; Ok(())
+}
+/// local is the FCN-S side, (nr, nw) the network side.
+async fn session(local: TcpStream, mut nr: R, mut nw: W, cfg: Cfg) -> Result<()> {
+    let (lr, lw) = tcp(local);
+    match cfg.psk {
+        None => { tokio::try_join!(plain(lr, nw), plain(nr, lw))?; }
+        Some(psk) if cfg.orig => {
+            let (tx, rx) = orig::pair(psk);
+            tokio::try_join!(sealing(lr, nw, Seal::Orig(tx)), opening(nr, lw, Open::Orig(rx)))?;
+        }
+        Some(psk) => {
+            let (tx, rx) = tokio::time::timeout(HS_TIMEOUT, handshake(&mut nr, &mut nw, &psk, cfg.server)).await.context("handshake timeout")??;
+            tokio::try_join!(sealing(lr, nw, Seal::Fcn(tx)), opening(nr, lw, Open::Fcn(rx)))?;
+        }
+    }
+    Ok(())
+}
+
+async fn client(cfg: Cfg) -> Result<()> {
+    let l = TcpListener::bind(cfg.listen).await?;
+    let quic = if cfg.transport == "quic" {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(std::fs::read(&cfg.cert).context("read server certificate")?.into())?;
+        let mut cc = quinn::ClientConfig::with_root_certificates(Arc::new(roots))?;
+        cc.transport_config(quic_transport());
+        let mut ep = quinn::Endpoint::client("0.0.0.0:0".parse()?)?;
+        ep.set_default_client_config(cc);
+        Some(ep)
+    } else { None };
+    let limit = Arc::new(tokio::sync::Semaphore::new(MAX_SESSIONS));
+    loop {
+        let (local, _) = l.accept().await?;
+        let permit = limit.clone().acquire_owned().await?;
+        let (cfg, quic) = (cfg.clone(), quic.clone());
+        tokio::task::spawn_local(async move {
+            let _permit = permit;
+            let run = async {
+                match cfg.transport.as_str() {
+                    "tcp" => { let (r, w) = tcp(TcpStream::connect(cfg.connect).await?); session(local, r, w, cfg).await }
+                    "kcp" => { let (r, w) = split(KcpStream::connect(&kcp_cfg(), cfg.connect).await?); session(local, r, w, cfg).await }
+                    "quic" => {
+                        let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
+                        let (w, r) = conn.open_bi().await?;
+                        session(local, Box::new(r), Box::new(w), cfg).await
+                    }
+                    t => bail!("unknown transport {t}"),
+                }
+            };
+            if let Err(e) = run.await { eprintln!("session: {e:#}") }
+        });
+    }
+}
+
+async fn server(cfg: Cfg) -> Result<()> {
+    let limit = Arc::new(tokio::sync::Semaphore::new(MAX_SESSIONS));
+    macro_rules! serve {
+        ($permit:ident, $r:ident, $w:ident) => {{
+            let cfg = cfg.clone();
+            tokio::task::spawn_local(async move {
+                let _permit = $permit;
+                let run = async { let local = TcpStream::connect(cfg.connect).await?; session(local, $r, $w, cfg).await };
+                if let Err(e) = run.await { eprintln!("session: {e:#}") }
+            });
+        }};
+    }
+    match cfg.transport.as_str() {
+        "tcp" => {
+            let l = TcpListener::bind(cfg.listen).await?;
+            loop { let (s, _) = l.accept().await?; let p = limit.clone().acquire_owned().await?; let (r, w) = tcp(s); serve!(p, r, w) }
+        }
+        "kcp" => {
+            let mut l = KcpListener::bind(kcp_cfg(), cfg.listen).await?;
+            loop { let (s, _) = l.accept().await?; let p = limit.clone().acquire_owned().await?; let (r, w) = split(s); serve!(p, r, w) }
+        }
+        "quic" => {
+            let ck = rcgen::generate_simple_self_signed(vec!["a2f-fcn".into()])?;
+            std::fs::write(&cfg.cert, ck.cert.der())?;
+            let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.key_pair.serialize_der().into());
+            let mut sc = quinn::ServerConfig::with_single_cert(vec![ck.cert.der().clone()], key)?;
+            sc.transport_config(quic_transport());
+            let ep = quinn::Endpoint::server(sc, cfg.listen)?;
+            while let Some(inc) = ep.accept().await {
+                let p = limit.clone().acquire_owned().await?;
+                let cfg = cfg.clone();
+                tokio::task::spawn_local(async move {
+                    let _permit = p;
+                    let run = async {
+                        let (w, r) = inc.await?.accept_bi().await?;
+                        let local = TcpStream::connect(cfg.connect).await?;
+                        session(local, Box::new(r), Box::new(w), cfg).await
+                    };
+                    if let Err(e) = run.await { eprintln!("session: {e:#}") }
+                });
+            }
+            Ok(())
+        }
+        t => bail!("unknown transport {t}"),
+    }
+}
+
+// Single thread: upstream's A2FSender holds a ThreadRng and is not Send; all variants run alike.
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> { tokio::task::LocalSet::new().run_until(run()).await }
+
+async fn run() -> Result<()> {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
+    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|kcp --crypto none|a2f|orig [--psk-file F] [--cert F]";
+    let server_mode = match a.first().map(String::as_str) { Some("server") => true, Some("client") => false, _ => bail!(usage) };
+    let crypto = get("--crypto").context(usage)?;
+    let psk = match crypto.as_str() {
+        "none" => None,
+        "a2f" | "orig" => Some(<[u8; 32]>::try_from(std::fs::read(get("--psk-file").context(usage)?)?.get(..32).context("psk file under 32 bytes")?)?),
+        _ => bail!(usage),
+    };
+    let cfg = Cfg {
+        server: server_mode,
+        listen: get("--listen").context(usage)?.parse()?,
+        connect: get("--connect").context(usage)?.parse()?,
+        transport: get("--transport").context(usage)?,
+        psk,
+        orig: crypto == "orig",
+        cert: get("--cert").unwrap_or_else(|| "quic-cert.der".into()),
+    };
+    if server_mode { server(cfg).await } else { client(cfg).await }
+}
