@@ -1,6 +1,7 @@
 //! TCP sidecar: client listens for the FCN-S Gateway, server dials the FCN-S Origin.
 //! `--crypto none` is for isolated lab networks only.
 mod orig;
+mod par;
 mod record;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -17,13 +18,20 @@ const HS_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_SESSIONS: usize = 256;
 
 #[derive(Clone)]
-struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String }
+struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, bbr: bool, window: Option<u32> }
 
 fn split<S: AsyncRead + AsyncWrite + Send + 'static>(s: S) -> (R, W) { let (r, w) = tokio::io::split(s); (Box::new(r), Box::new(w)) }
-fn tcp(s: TcpStream) -> (R, W) { let _ = s.set_nodelay(true); split(s) }
+fn tcp(s: TcpStream, window: Option<u32>) -> (R, W) {
+    let _ = s.set_nodelay(true);
+    // a bounded queue keeps backpressure at the application, where FCN-S can still reorder Keep Alive
+    if let Some(n) = window { let k = socket2::SockRef::from(&s); let _ = k.set_send_buffer_size(n as usize); let _ = k.set_recv_buffer_size(n as usize); }
+    split(s)
+}
 fn kcp_cfg() -> KcpConfig { KcpConfig { nodelay: KcpNoDelayConfig::fastest(), wnd_size: (512, 512), stream: true, ..Default::default() } }
-fn quic_transport() -> Arc<quinn::TransportConfig> {
+fn quic_transport(cfg: &Cfg) -> Arc<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
+    if cfg.bbr { t.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default())); }
+    if let Some(n) = cfg.window { t.send_window(n.into()); t.stream_receive_window(n.into()); }
     t.keep_alive_interval(Some(Duration::from_secs(5)));
     t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
     Arc::new(t)
@@ -83,7 +91,7 @@ async fn plain(mut r: R, mut w: W) -> Result<()> {
 }
 /// local is the FCN-S side, (nr, nw) the network side.
 async fn session(local: TcpStream, mut nr: R, mut nw: W, cfg: Cfg) -> Result<()> {
-    let (lr, lw) = tcp(local);
+    let (lr, lw) = tcp(local, cfg.window);
     match cfg.psk {
         None => { tokio::try_join!(plain(lr, nw), plain(nr, lw))?; }
         Some(psk) if cfg.orig => {
@@ -98,13 +106,23 @@ async fn session(local: TcpStream, mut nr: R, mut nw: W, cfg: Cfg) -> Result<()>
     Ok(())
 }
 
+async fn parity(local: TcpStream, r: Vec<R>, w: Vec<W>, cfg: &Cfg) -> Result<()> {
+    ensure!(cfg.psk.is_none(), "quicpar takes --crypto none");
+    let (lr, lw) = tcp(local, cfg.window);
+    let (Ok(r), Ok(w)) = (<[R; 3]>::try_from(r), <[W; 3]>::try_from(w)) else { bail!("need three streams") };
+    tokio::try_join!(par::send(lr, w), par::recv(r, lw))?;
+    Ok(())
+}
+/// Dropping a QUIC connection discards unacknowledged tail bytes; wait for the peer to close first.
+async fn linger(c: &quinn::Connection) { let _ = tokio::time::timeout(Duration::from_secs(5), c.closed()).await; }
+
 async fn client(cfg: Cfg) -> Result<()> {
     let l = TcpListener::bind(cfg.listen).await?;
-    let quic = if cfg.transport == "quic" {
+    let quic = if cfg.transport.starts_with("quic") {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(std::fs::read(&cfg.cert).context("read server certificate")?.into())?;
         let mut cc = quinn::ClientConfig::with_root_certificates(Arc::new(roots))?;
-        cc.transport_config(quic_transport());
+        cc.transport_config(quic_transport(&cfg));
         let mut ep = quinn::Endpoint::client("0.0.0.0:0".parse()?)?;
         ep.set_default_client_config(cc);
         Some(ep)
@@ -118,12 +136,22 @@ async fn client(cfg: Cfg) -> Result<()> {
             let _permit = permit;
             let run = async {
                 match cfg.transport.as_str() {
-                    "tcp" => { let (r, w) = tcp(TcpStream::connect(cfg.connect).await?); session(local, r, w, cfg).await }
+                    "tcp" => { let (r, w) = tcp(TcpStream::connect(cfg.connect).await?, None); session(local, r, w, cfg).await }
                     "kcp" => { let (r, w) = split(KcpStream::connect(&kcp_cfg(), cfg.connect).await?); session(local, r, w, cfg).await }
                     "quic" => {
                         let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
                         let (w, r) = conn.open_bi().await?;
-                        session(local, Box::new(r), Box::new(w), cfg).await
+                        session(local, Box::new(r), Box::new(w), cfg).await?;
+                        linger(&conn).await;
+                        Ok(())
+                    }
+                    "quicpar" => {
+                        let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
+                        let (mut r, mut w): (Vec<R>, Vec<W>) = (vec![], vec![]);
+                        for _ in 0..3 { let (s, x) = conn.open_bi().await?; w.push(Box::new(s)); r.push(Box::new(x)); }
+                        parity(local, r, w, &cfg).await?;
+                        linger(&conn).await;
+                        Ok(())
                     }
                     t => bail!("unknown transport {t}"),
                 }
@@ -148,18 +176,18 @@ async fn server(cfg: Cfg) -> Result<()> {
     match cfg.transport.as_str() {
         "tcp" => {
             let l = TcpListener::bind(cfg.listen).await?;
-            loop { let (s, _) = l.accept().await?; let p = limit.clone().acquire_owned().await?; let (r, w) = tcp(s); serve!(p, r, w) }
+            loop { let (s, _) = l.accept().await?; let p = limit.clone().acquire_owned().await?; let (r, w) = tcp(s, None); serve!(p, r, w) }
         }
         "kcp" => {
             let mut l = KcpListener::bind(kcp_cfg(), cfg.listen).await?;
             loop { let (s, _) = l.accept().await?; let p = limit.clone().acquire_owned().await?; let (r, w) = split(s); serve!(p, r, w) }
         }
-        "quic" => {
+        "quic" | "quicpar" => {
             let ck = rcgen::generate_simple_self_signed(vec!["a2f-fcn".into()])?;
             std::fs::write(&cfg.cert, ck.cert.der())?;
             let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.key_pair.serialize_der().into());
             let mut sc = quinn::ServerConfig::with_single_cert(vec![ck.cert.der().clone()], key)?;
-            sc.transport_config(quic_transport());
+            sc.transport_config(quic_transport(&cfg));
             let ep = quinn::Endpoint::server(sc, cfg.listen)?;
             while let Some(inc) = ep.accept().await {
                 let p = limit.clone().acquire_owned().await?;
@@ -167,9 +195,19 @@ async fn server(cfg: Cfg) -> Result<()> {
                 tokio::task::spawn_local(async move {
                     let _permit = p;
                     let run = async {
-                        let (w, r) = inc.await?.accept_bi().await?;
-                        let local = TcpStream::connect(cfg.connect).await?;
-                        session(local, Box::new(r), Box::new(w), cfg).await
+                        let conn = inc.await?;
+                        if cfg.transport == "quicpar" {
+                            let (mut r, mut w): (Vec<R>, Vec<W>) = (vec![], vec![]);
+                            for _ in 0..3 { let (s, x) = conn.accept_bi().await?; w.push(Box::new(s)); r.push(Box::new(x)); }
+                            let local = TcpStream::connect(cfg.connect).await?;
+                            parity(local, r, w, &cfg).await?;
+                        } else {
+                            let (w, r) = conn.accept_bi().await?;
+                            let local = TcpStream::connect(cfg.connect).await?;
+                            session(local, Box::new(r), Box::new(w), cfg).await?;
+                        }
+                        linger(&conn).await;
+                        anyhow::Ok(())
                     };
                     if let Err(e) = run.await { eprintln!("session: {e:#}") }
                 });
@@ -187,7 +225,7 @@ async fn main() -> Result<()> { tokio::task::LocalSet::new().run_until(run()).aw
 async fn run() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
-    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|kcp --crypto none|a2f|orig [--psk-file F] [--cert F]";
+    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc bbr] [--window KiB]";
     let server_mode = match a.first().map(String::as_str) { Some("server") => true, Some("client") => false, _ => bail!(usage) };
     let crypto = get("--crypto").context(usage)?;
     let psk = match crypto.as_str() {
@@ -202,6 +240,8 @@ async fn run() -> Result<()> {
         transport: get("--transport").context(usage)?,
         psk,
         orig: crypto == "orig",
+        bbr: get("--cc").as_deref() == Some("bbr"),
+        window: get("--window").map(|v| v.parse::<u32>().map(|k| k * 1024)).transpose()?,
         cert: get("--cert").unwrap_or_else(|| "quic-cert.der".into()),
     };
     if server_mode { server(cfg).await } else { client(cfg).await }

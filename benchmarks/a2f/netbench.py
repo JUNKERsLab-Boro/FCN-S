@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Join-like transfer through the a2f-fcn sidecar under netem on lo. Run as root in a disposable pod only.
 Origin streams SIZE bytes in 8 KiB frames; the client pings every 0.5 s and the pong queues behind the bulk (KeepAlive behind chunks)."""
-import asyncio, hashlib, json, os, random, struct, subprocess, sys, time
+import asyncio, hashlib, json, os, random, socket, struct, subprocess, sys, time
 
 BIN = os.environ.get('BIN', '/work/fcn/target/release/a2f-fcn')
 SIZE, CHUNK, LIMIT = 2 << 20, 8192, 150
@@ -14,22 +14,32 @@ NET = {  # one-way netem args; both directions of the sidecar port pass through 
     'rtt30-burst': 'delay 15ms loss gemodel 2% 25% 70% 0.1%',
     'bloat-1mbit': 'delay 15ms rate 1mbit limit 2000',
     'rtt30-outage3s': 'delay 15ms rate 5mbit limit 200',
+    'rtt30-outage10s': 'delay 15ms rate 5mbit limit 200',
+    'rtt30-loss20': 'delay 15ms loss 20%',
+    'rtt200-loss13': 'delay 100ms loss 13% limit 10000',
+    'rtt30-256k': 'delay 15ms rate 256kbit limit 50',
+    'fair-2mbit': 'delay 15ms rate 2mbit limit 100',
+    'fair-loss1': 'delay 15ms rate 10mbit loss 1% limit 100',
 }
-VARIANTS = ['direct', 'tcp-none', 'tcp-orig', 'tcp-a2f', 'quic-none', 'quic-orig', 'quic-a2f', 'kcp-none', 'kcp-orig', 'kcp-a2f']
+# name: transport, crypto, extra flags. 'bq' = bounded queue (64 KiB at sidecar and origin)
+EXTRA = {'bbr': ['--cc', 'bbr'], 'bq': ['--window', '64']}
+VARIANTS = os.environ.get('VARIANTS', 'tcp-none,quic-none,quic-orig,quic-a2f,quic-none-bbr,quic-none-bq,quic-none-bbr-bq,quicpar-none,quicpar-none-bbr').split(',')
 
 def sh(c): return subprocess.run(c, shell=True, check=True, capture_output=True, text=True).stdout
-def netem(args, port):
+def netem(args, *ports):
     sh('tc qdisc del dev lo root 2>/dev/null || true')
     sh('tc qdisc add dev lo root handle 1: prio bands 4 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0')
     sh(f'tc qdisc add dev lo parent 1:4 handle 40: netem {args}')
-    for d in ('sport', 'dport'):
+    for d, port in ((d, p) for d in ('sport', 'dport') for p in ports):
         sh(f'tc filter add dev lo parent 1: protocol ip u32 match ip {d} {port} 0xffff flowid 1:4')
 def wire():  # bytes (L2 frames incl. IP/UDP/TCP headers) and drops that went through netem
     for q in json.loads(sh('tc -s -j qdisc show dev lo')):
         if q['kind'] == 'netem': return q['bytes'], q['drops']
 
 DATA = random.Random(1).randbytes(SIZE)
+BOUND = False  # set for 'bq' runs: the origin keeps its own queue short, as the Gateway/Origin would
 async def origin(r, w):
+    if BOUND: w.get_extra_info('socket').setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
     pings = []
     async def reader():
         while True: pings.append(await r.readexactly(8))
@@ -68,7 +78,7 @@ async def client(port, outage):
                 if outage and not cut and got > SIZE // 3:
                     cut = True
                     sh('tc qdisc change dev lo parent 1:4 handle 40: netem loss 100%')
-                    asyncio.get_running_loop().call_later(3, sh, f'tc qdisc change dev lo parent 1:4 handle 40: netem {NET[outage]}')
+                    asyncio.get_running_loop().call_later(int(outage.split('outage')[1][:-1]), sh, f'tc qdisc change dev lo parent 1:4 handle 40: netem {NET[outage]}')
     except Exception as e: res['error'] = type(e).__name__
     p.cancel(); w.close(); rtts.sort()
     q = lambda f: round(rtts[min(len(rtts) - 1, int(len(rtts) * f))] * 1000, 1) if rtts else None
@@ -76,18 +86,36 @@ async def client(port, outage):
                first_ms=round((first or 0) * 1000, 1), stall_ms=round(gap * 1000), pings=len(rtts), ping_p50=q(.5), ping_p95=q(.95), ping_p99=q(.99), ping_max=q(1))
     return res
 
+def start(variant, srv, cli):
+    tr, cr, *extra = variant.split('-')
+    flags = [f for e in extra for f in EXTRA[e]]
+    return [subprocess.Popen([BIN, mode, '--listen', f'127.0.0.1:{listen}', '--connect', f'127.0.0.1:{conn}', '--transport', tr, '--crypto', cr, '--psk-file', '/tmp/psk', '--cert', f'/tmp/cert{srv}.der', *flags], stderr=subprocess.PIPE)
+            for mode, listen, conn in (('server', srv, ORIGIN), ('client', cli, srv)) if not time.sleep(0.4)]
+
+async def pair(v, other, cond):
+    """Two flows share one link: v against other. Reports each flow's time."""
+    procs = []
+    try:
+        procs += start(v, SRV, CLI); procs += start(other, SRV + 1, CLI + 1); await asyncio.sleep(0.4)
+        netem(NET[cond], SRV, SRV + 1)
+        a, b = await asyncio.gather(client(CLI, None), client(CLI + 1, None))
+        return dict(against=other, secs=a['secs'], done=a['done'], other_secs=b['secs'], other_done=b['done'], ping_max=a['ping_max'], other_ping_max=b['ping_max'])
+    finally:
+        for p in procs: p.kill()
+        for p in procs: p.communicate()
+        sh('tc qdisc del dev lo root 2>/dev/null || true')
+
 def proc(pid):
     f = open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()
     rss = next(l for l in open(f'/proc/{pid}/status') if l.startswith('VmHWM')).split()[1]
     return (int(f[11]) + int(f[12])) / os.sysconf('SC_CLK_TCK'), int(rss)
 
 async def run(variant, cond):
+    global BOUND
+    BOUND = 'bq' in variant.split('-')
     procs, port = [], ORIGIN
     if variant != 'direct':
-        tr, cr = variant.split('-')
-        for mode, listen, conn in (('server', SRV, ORIGIN), ('client', CLI, SRV)):
-            procs.append(subprocess.Popen([BIN, mode, '--listen', f'127.0.0.1:{listen}', '--connect', f'127.0.0.1:{conn}', '--transport', tr, '--crypto', cr, '--psk-file', '/tmp/psk', '--cert', '/tmp/cert.der'], stderr=subprocess.PIPE))
-            await asyncio.sleep(0.4)
+        procs = start(variant, SRV, CLI); await asyncio.sleep(0.4)
         port = CLI
     try:
         netem(NET[cond], SRV if procs else ORIGIN)
@@ -110,6 +138,13 @@ async def main():
     conds = sys.argv[1].split(',') if len(sys.argv) > 1 else list(NET)
     for rep in range(int(os.environ.get('REPS', 3))):
         for cond in conds:
+            if cond.startswith('fair'):
+                for v in random.sample(VARIANTS, len(VARIANTS)):
+                    for other in dict.fromkeys(['tcp-none', v]):
+                        BOUND_ = 'bq' in v.split('-')
+                        globals()['BOUND'] = BOUND_ and other == v
+                        print(json.dumps(dict(cond=cond, variant=v, rep=rep, **await pair(v, other, cond))), flush=True)
+                continue
             for v in random.sample(VARIANTS, len(VARIANTS)):
                 print(json.dumps(dict(cond=cond, variant=v, rep=rep, **await run(v, cond))), flush=True)
     srv.close()
