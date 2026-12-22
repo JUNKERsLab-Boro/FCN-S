@@ -246,3 +246,5 @@ In a disposable pod with `NET_ADMIN` (`rust:1-trixie`; `apt-get install iproute2
 cd experiments/a2f-fcn && cargo test --release && cargo build --release
 cd benchmarks/a2f && BIN=../../experiments/a2f-fcn/target/release/a2f-fcn python3 netbench.py > net.jsonl && python3 summarize.py net.jsonl
 ```
+
+Follow-up study: [F9A6](F9A6.md).
