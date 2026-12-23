@@ -60,7 +60,8 @@ type Pacer struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	q       [][]byte
-	prio    [][]byte
+	prio    []prioItem
+	ord     uint64 // ordered bytes fully written
 	qBytes  int
 	closed  bool
 	err     error
@@ -178,7 +179,18 @@ func (p *Pacer) Write(b []byte) error {
 }
 
 // WritePrio queues b ahead of the ordered items not yet started; it never blocks.
-func (p *Pacer) WritePrio(b []byte) error {
+func (p *Pacer) WritePrio(b []byte) error { return p.WritePrioAfter(b, 0) }
+
+type prioItem struct {
+	b     []byte
+	after uint64
+}
+
+func (p *Pacer) prioReady() bool { return len(p.prio) > 0 && p.prio[0].after <= p.ord }
+
+// WritePrioAfter is WritePrio for a frame that must not be written before
+// after bytes of ordered data have been.
+func (p *Pacer) WritePrioAfter(b []byte, after uint64) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.err != nil {
@@ -187,7 +199,7 @@ func (p *Pacer) WritePrio(b []byte) error {
 	if p.closed {
 		return errPacerClosed
 	}
-	p.prio = append(p.prio, append([]byte(nil), b...))
+	p.prio = append(p.prio, prioItem{append([]byte(nil), b...), after})
 	p.cond.Broadcast()
 	return nil
 }
@@ -220,17 +232,17 @@ func (p *Pacer) run() {
 	defer close(p.done)
 	for {
 		p.mu.Lock()
-		for len(p.q) == 0 && len(p.prio) == 0 && !p.closed {
+		for len(p.q) == 0 && !p.prioReady() && !p.closed {
 			p.cond.Wait()
 		}
-		if len(p.q) == 0 && len(p.prio) == 0 {
+		if len(p.q) == 0 && !p.prioReady() {
 			p.mu.Unlock()
 			return
 		}
 		var item []byte
 		isPrio := false
-		if len(p.prio) > 0 {
-			item, p.prio, isPrio = p.prio[0], p.prio[1:], true
+		if p.prioReady() {
+			item, p.prio, isPrio = p.prio[0].b, p.prio[1:], true
 		} else {
 			item, p.q = p.q[0], p.q[1:]
 			d := time.Since(p.qt[0])
@@ -243,6 +255,7 @@ func (p *Pacer) run() {
 		}
 		p.mu.Unlock()
 
+		n := len(item)
 		if err := p.send(item, isPrio); err != nil {
 			p.mu.Lock()
 			p.err = err
@@ -253,7 +266,8 @@ func (p *Pacer) run() {
 		}
 		if !isPrio {
 			p.mu.Lock()
-			p.qBytes -= len(item)
+			p.qBytes -= n
+			p.ord += uint64(n)
 			if p.gov != nil && p.qBytes == 0 {
 				p.gov.join(p, false)
 			}

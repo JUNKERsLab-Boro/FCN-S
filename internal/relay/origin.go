@@ -44,6 +44,10 @@ type Origin struct {
 	// MaxVersion caps the tunnel version offered (0: the newest); for tests
 	// and for pinning a rollout.
 	MaxVersion int
+	// PrioListener, if set, accepts the gateway's priority connections
+	// (experimental): Keep Alives then bypass the bulk queued on the tunnel.
+	PrioListener net.Listener
+	prio         sync.Map // token [16]byte -> chan net.Conn
 
 	Lineage *Lineage
 
@@ -163,6 +167,9 @@ func (o *Origin) Serve(ln net.Listener) error {
 	o.ln, o.conns = ln, make(map[net.Conn]struct{})
 	o.mu.Unlock()
 	sem := make(chan struct{}, o.MaxConns)
+	if o.PrioListener != nil {
+		go o.acceptPrio(o.PrioListener)
+	}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -266,7 +273,13 @@ func (o *Origin) handle(tc net.Conn) {
 		return
 	}
 	o.Known.Epoch(epoch)
-	w := wire.NewWriter(countWriter{tc, &o.Stats.WireOut}, keys.Send)
+	var out io.Writer = tc
+	if o.PrioListener != nil { // queue bulk so that reading the server never waits for the tunnel
+		aw := newAsyncWriter(tc, 16<<20)
+		defer aw.Close()
+		out = aw
+	}
+	w := wire.NewWriter(countWriter{out, &o.Stats.WireOut}, keys.Send)
 	w.Count = &o.Stats.Wire
 	r := wire.NewReader(tc, keys.Recv)
 	srv, err := net.DialTimeout("tcp", o.Target, 5*time.Second)
@@ -285,6 +298,10 @@ func (o *Origin) handle(tc net.Conn) {
 	var slots *slotTable // L1 (v3)
 	if ver >= 3 {
 		slots = newSlotTable(true)
+	}
+	prio := &originPrio{}
+	if o.PrioListener != nil {
+		defer o.openPrio(w, prio)()
 	}
 	var (
 		pmu      sync.Mutex
@@ -451,6 +468,14 @@ func (o *Origin) handle(tc net.Conn) {
 	offCounted := tr.Off() // start-off streams are already counted
 	for err2 == nil {
 		if tr.Off() {
+			if err := flush(); err != nil {
+				err2 = err
+				break
+			}
+			if err := prio.sync(w); err != nil {
+				err2 = err
+				break
+			}
 			if !offCounted {
 				offCounted = true
 				o.Stats.MidOffs.Add(1)
@@ -486,7 +511,29 @@ func (o *Origin) handle(tc net.Conn) {
 			continue
 		}
 		isRef := false
-		if tr.Frame(frame) && len(frame) >= o.MinChunk {
+		cacheable := tr.Frame(frame)
+		if !tr.InPlay() && prio.open() { // the priority frames must land before this one
+			if err := flush(); err != nil {
+				err2 = err
+				continue
+			}
+			if err2 = prio.sync(w); err2 != nil {
+				continue
+			}
+		}
+		if sent, err := prio.send(tr.InPlay() && tr.IsKeepAlive(), frame); sent || err != nil {
+			o.Stats.PrioFrames.Add(1)
+			err2 = err
+			if err2 == nil && br.Buffered() == 0 {
+				err2 = flush()
+			}
+			continue
+		}
+		prio.off += uint64(len(frame))
+		if tr.EnteredPlay() {
+			prio.barrier = prio.off
+		}
+		if cacheable && len(frame) >= o.MinChunk {
 			key := sha256.Sum256(frame)
 			px, pz, hasPos := tr.ChunkPos()
 			cpos := chunkPos{px, pz}
@@ -617,6 +664,11 @@ func (o *Origin) handle(tc net.Conn) {
 	}
 	if err := flush(); err != nil && err2 == io.EOF {
 		err2 = err
+	}
+	if errors.Is(err2, io.EOF) {
+		if err := prio.sync(w); err != nil {
+			err2 = err
+		}
 	}
 	if errors.Is(err2, io.EOF) {
 		// the server closed: tell the gateway, keep answering its WANTs

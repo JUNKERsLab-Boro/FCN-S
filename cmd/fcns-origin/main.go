@@ -55,6 +55,12 @@ func run(path string) error {
 	o := &relay.Origin{Target: oc.TargetAddr, PSK: key, Known: known, MaxConns: oc.MaxConns, HoldMax: int(oc.HoldMax),
 		MinChunk: oc.MinChunk, Idle: oc.IdleTimeout, Handshake: oc.HandshakeTimeout, Logger: logger,
 		LineageBytes: int64(oc.LineageBytes), DeltaMaxPercent: oc.DeltaMaxPercent, MaxVersion: oc.MaxVersion}
+	if a := os.Getenv("FCNS_PRIO_LISTEN"); a != "" { // experimental priority connection
+		if o.PrioListener, err = net.Listen("tcp", a); err != nil {
+			return err
+		}
+		defer o.PrioListener.Close()
+	}
 	if oc.Delta != nil && !*oc.Delta {
 		o.LineageBytes = -1
 	}

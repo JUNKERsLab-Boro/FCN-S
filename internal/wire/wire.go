@@ -75,6 +75,15 @@ const (
 	// (which it removes from the stream before the server sees them) to measure
 	// the line.
 	TProbe = 10
+	// Experimental priority connection (F9A7, off unless both ends configure it).
+	// TPrio: origin->gateway on the priority connection: barrier u64 | one Keep Alive frame.
+	// TPrioOpen: token [16]; origin->gateway on the tunnel, then gateway->origin as the
+	// first message of the priority connection.
+	// TPrioEnd: origin->gateway on the tunnel: count u64 of TPrio messages that must have
+	// arrived before what follows (the stream is leaving the play state or ending).
+	TPrio     = 11
+	TPrioOpen = 12
+	TPrioEnd  = 13
 )
 
 // TDelta modes.

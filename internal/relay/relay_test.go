@@ -236,6 +236,8 @@ type rig struct {
 	gwAuto       bool
 	gwPaced      net.Listener
 	gwRate       int64 // gateway DownlinkRate for the next startGateway
+	prio         bool  // use the priority connection (set before starting)
+	prioLn       net.Listener
 }
 
 func storeCfg(dir string) store.Config {
@@ -266,6 +268,13 @@ func (r *rig) startOrigin() {
 	}
 	r.originLn = ln
 	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 100000), MaxVersion: r.orVer}
+	if r.prio {
+		if r.prioLn, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			r.t.Fatal(err)
+		}
+		r.origin.PrioListener = r.prioLn
+		r.t.Cleanup(func() { r.prioLn.Close() })
+	}
 	go r.origin.Serve(ln)
 }
 
@@ -290,7 +299,11 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
+	prioAddr := ""
+	if r.prio {
+		prioAddr = r.prioLn.Addr().String()
+	}
+	r.gw = &Gateway{PrioAddr: prioAddr, OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
 	go r.gw.Serve(ln)
 }
 

@@ -410,6 +410,9 @@ func (t *Tracker) IsKeepAlive() bool { return t.lastKeep }
 // Frame call.
 func (t *Tracker) Packet() []byte { return t.pkt }
 
+// InPlay reports whether the stream is in the play state.
+func (t *Tracker) InPlay() bool { return t.st == stPlay }
+
 // EnteredPlay reports whether the last Frame() call was Finish Configuration,
 // after which the stream is in the play state.
 func (t *Tracker) EnteredPlay() bool { return t.enteredPlay }

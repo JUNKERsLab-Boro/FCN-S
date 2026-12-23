@@ -38,6 +38,9 @@ type Gateway struct {
 	Idle       time.Duration // close a connection silent for this long (default 90 s)
 	Handshake  time.Duration // tunnel handshake limit (default 10 s)
 	Logger     *slog.Logger
+	// PrioAddr, if set, is where the origin's priority listener is reached
+	// (experimental; see Origin.PrioListener).
+	PrioAddr   string
 	MaxVersion int // cap on the tunnel version offered (0: the newest); for tests and rollouts
 	// DownlinkRate, if above 0, paces what is written to each player's connection
 	// to that many bytes per second and lets Keep Alives overtake queued bulk
@@ -375,6 +378,12 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			pacer.SetGovernor(g.governor)
 		}
 	}
+	if g.PrioAddr != "" && pacer == nil { // whole frames must be queued for one to be inserted between them
+		pacer = NewPacer(cc, 0, g.QueueMax)
+		stopPacer = pacer.Abort
+	}
+	prio := newGatewayPrio()
+	defer prio.close()
 	var filter *serverFilter
 	var ctl *rateControl
 	if pacer != nil && auto && ver >= 3 {
@@ -679,6 +688,19 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			}
 			ack(seq, len(body))
 			return false, nil
+		case wire.TPrioOpen:
+			if len(p) != 16 {
+				return false, wire.ErrProtocol
+			}
+			if g.PrioAddr != "" {
+				go g.readPrio(prio, pacer, [16]byte(p))
+			}
+			return false, nil
+		case wire.TPrioEnd:
+			if len(p) != 8 {
+				return false, wire.ErrProtocol
+			}
+			return false, prio.wait(binary.BigEndian.Uint64(p), 10*time.Second)
 		case wire.TProbe:
 			if ver < 3 {
 				return false, wire.ErrProtocol
