@@ -58,6 +58,17 @@ func run(path string) error {
 	if oc.Delta != nil && !*oc.Delta {
 		o.LineageBytes = -1
 	}
+	if oc.LineageDir != "" && o.LineageBytes > 0 {
+		lin := relay.NewLineage(o.LineageBytes)
+		disk := int64(oc.LineageDiskBytes)
+		if disk <= 0 {
+			disk = 256 << 20
+		}
+		if err := lin.AttachLineageDisk(oc.LineageDir, disk); err != nil {
+			logger.Warn("lineage disk off, memory only", "err", err)
+		}
+		o.Lineage = lin
+	}
 	// AppIn: bytes read from the server; WireOut: bytes sent to the gateway
 	statsdump.Install(logger, func() any {
 		s := &o.Stats

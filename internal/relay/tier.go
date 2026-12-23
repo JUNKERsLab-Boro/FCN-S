@@ -40,8 +40,10 @@ type Lineage struct {
 	bytes int64
 	ll    *list.List
 	m     map[chunkPos]*list.Element
+	disk  *lineageDisk // optional persistent copy (AttachLineageDisk)
 	// counters
 	Hits, Misses, Evicted uint64
+	DiskHits, DiskPuts    uint64
 }
 
 func NewLineage(maxBytes int64) *Lineage {
@@ -54,6 +56,14 @@ func (l *Lineage) Get(p chunkPos) (key [32]byte, frame []byte, ok bool) {
 	defer l.mu.Unlock()
 	e, found := l.m[p]
 	if !found {
+		if l.disk != nil {
+			if k, f, ok := l.disk.fromDisk(p); ok && int64(len(f)) <= l.max/8 {
+				l.DiskHits++
+				l.Hits++
+				l.putLocked(p, k, f)
+				return k, f, true
+			}
+		}
 		l.Misses++
 		return key, nil, false
 	}
@@ -70,6 +80,15 @@ func (l *Lineage) Put(p chunkPos, key [32]byte, frame []byte) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.disk != nil {
+		l.DiskPuts++
+		l.disk.record(p, key, frame)
+	}
+	l.putLocked(p, key, frame)
+}
+
+// putLocked is Put without the disk copy; l.mu must be held.
+func (l *Lineage) putLocked(p chunkPos, key [32]byte, frame []byte) {
 	if e, ok := l.m[p]; ok {
 		en := e.Value.(*lineageEntry)
 		l.bytes += int64(len(frame)) - int64(len(en.frame))
