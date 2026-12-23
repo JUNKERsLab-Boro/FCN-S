@@ -35,6 +35,8 @@ fn quic_transport(cfg: &Cfg, bonus: &cc::Bonus) -> Arc<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
     t.congestion_controller_factory(Arc::new(cc::Factory { mode: cfg.cc, th: cfg.th, bonus: bonus.clone() }));
     if let Some(n) = cfg.window { t.send_window(n.into()); t.stream_receive_window(n.into()); }
+    // netem on lo queues and drops a GSO batch as one packet: lab runs under netem turn GSO off
+    if std::env::var_os("A2F_NO_GSO").is_some() { t.enable_segmentation_offload(false); }
     t.keep_alive_interval(Some(Duration::from_secs(5)));
     t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
     // quinn's default of 100 streams would stall the 101st TCP connection of a shared --mux connection
