@@ -164,4 +164,5 @@ async def main():
             for v in random.sample(VARIANTS, len(VARIANTS)):
                 print(json.dumps(dict(cond=cond, variant=v, rep=rep, **await run(v, cond))), flush=True)
     srv.close()
-asyncio.run(main())
+if __name__ == '__main__':
+    asyncio.run(main())
