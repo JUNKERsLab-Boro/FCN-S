@@ -129,13 +129,13 @@ async def main(spec, net, load, n, secs):
     servers = [await asyncio.start_server(origin_bulk, '127.0.0.1', ORIGIN, backlog=1024),
                await asyncio.start_server(origin_prio, '127.0.0.1', ORIGIN + 1, backlog=1024)]
     procs, port_b, port_p = start(layout, flags)
-    res = dict(layout=spec, net=net, load=load, players=n, secs=secs)
+    res = dict(layout=spec, net=net, load=load, players=n, secs=secs, rate=int(os.environ.get('RATE', 0)), stalled=int(os.environ.get('STALL', 1)) if load == 'stall' else 0)
     try:
         netem(NET[net], not procs)
         ps = [dict(bytes=0, bad=0, sent=0, rtts=[], ended=[]) for _ in range(n)]
         t0 = time.monotonic(); end = t0 + secs
         tasks = [asyncio.create_task(player(i, 100_000 if load == 'heavy' and i else int(os.environ.get('RATE', 0)),
-                                            load == 'stall' and i == 0, layout == 'mux-player', port_b, port_p, end, p))
+                                            load == 'stall' and i < int(os.environ.get('STALL', 1)), layout == 'mux-player', port_b, port_p, end, p))
                  for i, p in enumerate(ps)]
         restored = None
         await asyncio.sleep(secs / 3)
@@ -154,7 +154,7 @@ async def main(spec, net, load, n, secs):
                    ka_missing=sum(p['sent'] - len(p['rtts']) for p in ps), bad=sum(p['bad'] for p in ps),
                    players_ended_early=sum(bool(p['ended']) for p in ps), starved=sum(p['bytes'] == 0 for p in ps),
                    total_mb=round(sum(p['bytes'] for p in ps) / 1e6, 2))
-        rates = [p['bytes'] for p in ps][1 if load in ('heavy', 'stall', 'cut') else 0:]
+        rates = [p['bytes'] for p in ps][int(os.environ.get('STALL', 1)) if load == 'stall' else int(load in ('heavy', 'cut')):]
         if rates and any(rates):
             res['jain'] = round(sum(rates) ** 2 / (len(rates) * sum(x * x for x in rates)), 4)
         if n <= 16:

@@ -19,6 +19,7 @@ type W = Box<dyn AsyncWrite + Unpin + Send>;
 const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
 const HS_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_SESSIONS: usize = 256;
+const MUX_STREAM_WINDOW: u64 = 256 * 1024;
 
 #[derive(Clone)]
 struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool, th: cc::Th, bind: SocketAddr, mux: bool, group: bool, prio: Option<SocketAddr> }
@@ -40,7 +41,13 @@ fn quic_transport(cfg: &Cfg, bonus: &cc::Bonus) -> Arc<quinn::TransportConfig> {
     t.keep_alive_interval(Some(Duration::from_secs(5)));
     t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
     // quinn's default of 100 streams would stall the 101st TCP connection of a shared --mux connection
-    if cfg.mux { t.max_concurrent_bidi_streams(quinn::VarInt::from_u32(2 * MAX_SESSIONS as u32)); }
+    // quinn's send window (10 MB, unsent data included) is per connection: a few streams fill it
+    // and the others starve. Give every stream its own share; memory is bounded by the product.
+    if cfg.mux && cfg.window.is_none() {
+        t.max_concurrent_bidi_streams(quinn::VarInt::from_u32(2 * MAX_SESSIONS as u32));
+        t.stream_receive_window((MUX_STREAM_WINDOW as u32).into());
+        t.send_window(2 * MAX_SESSIONS as u64 * MUX_STREAM_WINDOW);
+    } else if cfg.mux { t.max_concurrent_bidi_streams(quinn::VarInt::from_u32(2 * MAX_SESSIONS as u32)); }
     Arc::new(t)
 }
 async fn send_msg(w: &mut W, m: &[u8]) -> Result<()> { w.write_all(&(m.len() as u16).to_be_bytes()).await?; w.write_all(m).await?; w.flush().await?; Ok(()) }

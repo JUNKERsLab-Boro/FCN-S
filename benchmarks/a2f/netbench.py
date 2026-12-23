@@ -147,6 +147,7 @@ async def run(variant, cond):
     return res
 
 async def main():
+    os.environ['A2F_NO_GSO'] = '1'  # netem on lo would queue a GSO batch as one packet
     open('/tmp/psk', 'wb').write(os.urandom(32))
     # segmentation offloads would hand netem 64 KiB super-packets and favour TCP
     sh('ip link set lo mtu 1500; ethtool -K lo tso off gso off gro off tx-udp-segmentation off')
