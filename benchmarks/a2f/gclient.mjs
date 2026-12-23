@@ -2,10 +2,10 @@
 // F9A7: also records why chunk packets repeat (respawns, deaths, teleports, unloads, repeats per position)
 // and chat round trips (CHAT=1: says a line every 2 s and times its echo).
 import crypto from 'node:crypto';
-import mineflayer from '/m/node_modules/mineflayer/index.js';
+const mineflayer = (await import(process.env.MINEFLAYER || '/m/node_modules/mineflayer/index.js')).default;
 const [host, port, secs, name] = [process.argv[2], Number(process.argv[3]), Number(process.argv[4]), process.argv[5] || 'gbot'];
 const t0 = Date.now(); const now = () => (Date.now() - t0) / 1000;
-const b = mineflayer.createBot({ host, port, username: name, version: '1.21.11', auth: 'offline', viewDistance: 8, hideErrors: true });
+const b = mineflayer.createBot({ host, port, username: name, version: '1.21.11', auth: 'offline', disableChatSigning: true, viewDistance: 8, hideErrors: true });
 const st = { spawn: null, chunks: 0, lastChunk: 0, hash: crypto.createHash('sha256'), order: crypto.createHash('sha256'), ka: [], probes: 0, probeBad: 0, names: {}, ended: null, kaGapMax: 0 };
 let lastKa = null; const kaAt = [];
 const ev = { respawn: 0, login: 0, position: 0, unload_chunk: 0, start_configuration: 0, death_combat_event: 0, chunk_batch_start: 0 };
@@ -13,7 +13,7 @@ const chat = []; const sent = new Map();
 b._client.on('packet', (p, meta) => { if (meta.state === 'play' && meta.name in ev) ev[meta.name]++; });
 b._client.on('update_health', (p) => { if (p.health <= 0) ev.dead = (ev.dead || 0) + 1; });
 b.on('messagestr', (m) => { for (const [k, t] of sent) if (m.includes(k)) { chat.push(now() - t); sent.delete(k); } });
-if (process.env.CHAT) b.once('spawn', () => { let n = 0; setInterval(() => { const k = `f9a7-${name}-${n++}`; sent.set(k, now()); b.chat(k); }, 2000); });
+if (process.env.CHAT) b.once('spawn', () => { let n = 0; setInterval(() => { const k = `f9a7-${name}-${n++}`; sent.set(k, now()); b.chat(`/help ${k}`); }, 2000); }); // a command: unsigned chat is refused; the reply names k
 function repeats(list) { const c = new Map(); for (const [x, z] of list) c.set(x + ',' + z, (c.get(x + ',' + z) || 0) + 1); const h = {}; for (const v of c.values()) h[v] = (h[v] || 0) + 1; return { positions: c.size, timesSent: h }; }
 b._client.on('raw', (buf, meta) => {
   if (meta.state !== 'play') return;
