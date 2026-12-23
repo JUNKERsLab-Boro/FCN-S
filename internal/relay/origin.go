@@ -300,9 +300,6 @@ func (o *Origin) handle(tc net.Conn) {
 		slots = newSlotTable(true)
 	}
 	prio := &originPrio{}
-	if o.PrioListener != nil {
-		defer o.openPrio(w, prio)()
-	}
 	var (
 		pmu      sync.Mutex
 		pending  = map[uint64]pendingFrame{} // REFs and deltas not yet acknowledged
@@ -317,6 +314,9 @@ func (o *Origin) handle(tc net.Conn) {
 			tc.Close()
 			srv.Close()
 		})
+	}
+	if o.PrioListener != nil {
+		defer o.openPrio(w, prio, func() { tc.Close(); srv.Close() })()
 	}
 
 	// tunnel -> server, plus control messages from the gateway

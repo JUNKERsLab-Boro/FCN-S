@@ -305,22 +305,27 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 	var cc net.Conn = jc
 	var hsAt time.Duration
 	jsamp := make([]uint64, 0, 24) // bytes sent to the player every 500 ms for the first 12 s
+	var jmu sync.Mutex
 	jdone := make(chan struct{})
 	go func() {
 		t := time.NewTicker(500 * time.Millisecond)
 		defer t.Stop()
-		for len(jsamp) < 24 {
+		for i := 0; i < 24; i++ {
 			select {
 			case <-jdone:
 				return
 			case <-t.C:
+				jmu.Lock()
 				jsamp = append(jsamp, jc.down.Load())
+				jmu.Unlock()
 			}
 		}
 	}()
 	defer func() {
 		close(jdone)
 		at := func(i int) uint64 {
+			jmu.Lock()
+			defer jmu.Unlock()
 			if i < len(jsamp) {
 				return jsamp[i]
 			}
@@ -565,9 +570,13 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 	}
 	writePrio := func(b []byte) error {
 		g.Stats.ToClient.Add(uint64(len(b)))
-		if pacer != nil {
+		// a pacer made only for the priority connection keeps the tunnel's own order
+		if pacer != nil && g.DownlinkRate > 0 {
 			g.Stats.PrioWrites.Add(1)
 			return pacer.WritePrio(b)
+		}
+		if pacer != nil {
+			return pacer.Write(b)
 		}
 		_, err := cc.Write(b)
 		return err
@@ -693,7 +702,7 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 				return false, wire.ErrProtocol
 			}
 			if g.PrioAddr != "" {
-				go g.readPrio(prio, pacer, [16]byte(p))
+				go g.readPrio(prio, pacer, [16]byte(p), func() { tc.Close() })
 			}
 			return false, nil
 		case wire.TPrioEnd:

@@ -2,12 +2,17 @@ package relay
 
 import (
 	"bytes"
-	"sort"
+	"encoding/binary"
+	"io"
+	"net"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 )
 
-// With the priority connection every frame still arrives exactly once, intact.
-func TestPrioConnectionIntegrity(t *testing.T) {
+func prioRig(t *testing.T) *rig {
+	t.Helper()
 	r := newRig(t)
 	r.stopGateway()
 	r.stopOrigin()
@@ -15,23 +20,157 @@ func TestPrioConnectionIntegrity(t *testing.T) {
 	r.prio = true
 	r.startOrigin()
 	r.startGateway()
-	sc := serverScript{keepalives: true, chunks: [][3]int{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1}}}
-	r.srv.setScript(sc)
-	for round := 0; round < 20; round++ {
-		a, b := splitFrames(t, r.login()), splitFrames(t, sc.bytes())
-		sort.Slice(a, func(i, j int) bool { return bytes.Compare(a[i], a[j]) < 0 })
-		sort.Slice(b, func(i, j int) bool { return bytes.Compare(b[i], b[j]) < 0 })
-		if len(a) != len(b) {
-			t.Fatalf("round %d: %d frames, want %d", round, len(a), len(b))
-		}
-		for i := range a {
-			if !bytes.Equal(a[i], b[i]) {
-				t.Fatalf("round %d: frame %d differs", round, i)
-			}
+	return r
+}
+
+// many sends n chunks with a Keep Alive after each, after a pause in which the
+// priority connection can be set up.
+func many(n int, pause time.Duration) serverScript {
+	sc := serverScript{keepalives: true, pause: pause}
+	for i := range n {
+		sc.after = append(sc.after, [3]int{0, i, 1}) // Keep Alive ids 0..n-1
+	}
+	return sc
+}
+
+// split separates the Keep Alive ids (in arrival order) from all other frames.
+func split(t *testing.T, stream []byte, sc serverScript) (ids []uint64, rest [][]byte) {
+	t.Helper()
+	ka := map[string]uint64{}
+	for _, c := range sc.after {
+		id := uint64(c[0]*1000 + c[1])
+		ka[string(packet(true, 0x2b, binary.BigEndian.AppendUint64(nil, id)))] = id
+	}
+	for _, f := range splitFrames(t, stream) {
+		if id, ok := ka[string(f)]; ok {
+			ids = append(ids, id)
+		} else {
+			rest = append(rest, f)
 		}
 	}
-	t.Logf("keep alives over the priority connection: %d of %d", r.gw.Stats.PrioWrites.Load(), r.origin.Stats.PrioFrames.Load())
-	if r.gw.Stats.PrioWrites.Load() == 0 || r.gw.Stats.Errors.Load() != 0 {
-		t.Fatalf("prio writes %d, errors %d", r.gw.Stats.PrioWrites.Load(), r.gw.Stats.Errors.Load())
+	return ids, rest
+}
+
+// Over the priority connection no Keep Alive is lost, repeated or reordered,
+// and all other frames arrive unchanged and in order.
+func TestPrioConnectionNoLossNoReorder(t *testing.T) {
+	r := prioRig(t)
+	sc := many(60, 250*time.Millisecond)
+	r.srv.setScript(sc)
+	wantIDs, wantRest := split(t, sc.bytes(), sc)
+	if len(wantIDs) != 60 || !slices.IsSorted(wantIDs) {
+		t.Fatalf("script: %d ids", len(wantIDs))
+	}
+	for round := range 6 { // later rounds are mostly references
+		ids, rest := split(t, r.login(), sc)
+		if !slices.Equal(ids, wantIDs) {
+			t.Fatalf("round %d: keep alives %v", round, ids)
+		}
+		if !slices.EqualFunc(rest, wantRest, bytes.Equal) {
+			t.Fatalf("round %d: other frames differ (%d, want %d)", round, len(rest), len(wantRest))
+		}
+	}
+	if n := r.gw.Stats.PrioWrites.Load(); n != 360 || r.gw.Stats.Errors.Load() != 0 {
+		t.Fatalf("prio writes %d (want 360), errors %d", n, r.gw.Stats.Errors.Load())
+	}
+}
+
+// Without a reachable priority listener everything stays on the tunnel, byte for byte.
+func TestPrioUnreachableFallsBack(t *testing.T) {
+	r := prioRig(t)
+	r.stopGateway()
+	r.prioLn.Close()
+	r.startGateway()
+	r.mustExact(r.login())
+	if n := r.gw.Stats.PrioWrites.Load(); n != 0 {
+		t.Fatalf("prio writes %d", n)
+	}
+}
+
+// cutProxy forwards to addr until cut.
+type cutProxy struct {
+	ln    net.Listener
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func newCutProxy(t *testing.T, addr string) *cutProxy {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &cutProxy{ln: ln}
+	t.Cleanup(func() { ln.Close(); p.cut() })
+	go func() {
+		for {
+			a, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			b, err := net.Dial("tcp", addr)
+			if err != nil {
+				a.Close()
+				continue
+			}
+			p.mu.Lock()
+			p.conns = append(p.conns, a, b)
+			p.mu.Unlock()
+			go func() { io.Copy(a, b); a.Close() }()
+			go func() { io.Copy(b, a); b.Close() }()
+		}
+	}()
+	return p
+}
+
+func (p *cutProxy) cut() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.conns {
+		c.Close()
+	}
+}
+
+// If only one of the two connections fails, the session ends: it never goes on
+// with Keep Alives missing.
+func TestPrioOneSidedDisconnect(t *testing.T) {
+	for _, which := range []string{"priority", "tunnel"} {
+		t.Run(which, func(t *testing.T) {
+			r := prioRig(t)
+			prioP := newCutProxy(t, r.prioLn.Addr().String())
+			mainP := newCutProxy(t, r.originLn.Addr().String())
+			r.stopGateway()
+			realPrio, realMain := r.prioLn, r.originLn
+			r.prioLn, r.originLn = prioP.ln, mainP.ln
+			r.startGateway()
+			defer func() { r.prioLn, r.originLn = realPrio, realMain }()
+
+			// the first Keep Alives go over the priority connection, then silence
+			sc := many(5, 300*time.Millisecond)
+			sc.chunks, sc.after = sc.after, [][3]int{{1, 0, 1}}
+			sc.pause = 3 * time.Second
+			r.srv.setScript(sc)
+			c, err := net.Dial("tcp", r.gwLn.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			c.Write(append(handshake(774, 2), frame(append(varint(0), "login start"...))...))
+			time.AfterFunc(800*time.Millisecond, func() {
+				if which == "priority" {
+					prioP.cut()
+				} else {
+					mainP.cut()
+				}
+			})
+			t0 := time.Now()
+			c.SetReadDeadline(t0.Add(10 * time.Second))
+			got, _ := io.ReadAll(c)
+			if d := time.Since(t0); d > 2500*time.Millisecond {
+				t.Fatalf("session still open %v after the cut", d)
+			}
+			if bytes.Contains(got, packet(true, 0x2b, binary.BigEndian.AppendUint64(nil, 1000))) {
+				t.Fatal("data sent after the cut arrived")
+			}
+		})
 	}
 }

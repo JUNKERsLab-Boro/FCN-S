@@ -104,6 +104,7 @@ type originPrio struct {
 	w            *wire.Writer // nil until the gateway has connected
 	off, barrier uint64
 	sent, synced uint64
+	inline       bool // a Keep Alive already went on the tunnel: all later ones do too
 }
 
 func (p *originPrio) writer() *wire.Writer {
@@ -116,11 +117,12 @@ func (p *originPrio) writer() *wire.Writer {
 func (p *originPrio) open() bool { return p.sent > p.synced }
 
 func (p *originPrio) send(eligible bool, frame []byte) (bool, error) {
-	if !eligible {
+	if !eligible || p.inline {
 		return false, nil
 	}
 	w := p.writer()
-	if w == nil {
+	if w == nil { // switching later could put a newer Keep Alive ahead of this one
+		p.inline = true
 		return false, nil
 	}
 	p.sent++
@@ -142,8 +144,9 @@ type prioJoin struct {
 }
 
 // openPrio announces a token on the tunnel and waits in the background for the
-// gateway's connection; the returned function ends it.
-func (o *Origin) openPrio(w *wire.Writer, p *originPrio) func() {
+// gateway's connection; the returned function ends it. lost is called if that
+// connection fails first: what was on its way is unknown, so the session ends.
+func (o *Origin) openPrio(w *wire.Writer, p *originPrio, lost func()) func() {
 	var token [16]byte
 	rand.Read(token[:])
 	ch := make(chan prioJoin)
@@ -156,7 +159,20 @@ func (o *Origin) openPrio(w *wire.Writer, p *originPrio) func() {
 			p.mu.Lock()
 			p.w = j.w
 			p.mu.Unlock()
-			<-done
+			gone := make(chan struct{})
+			go func() { // the gateway sends nothing more: a return means the connection is gone
+				j.c.Read(make([]byte, 1))
+				close(gone)
+			}()
+			select {
+			case <-done:
+			case <-gone:
+				select {
+				case <-done:
+				default:
+					lost()
+				}
+			}
 			j.c.Close()
 		case <-done:
 		case <-time.After(o.Handshake):
@@ -183,11 +199,12 @@ func (o *Origin) acceptPrio(ln net.Listener) {
 			defer func() { <-sem }()
 			c.SetDeadline(time.Now().Add(o.Handshake))
 			keys, _, err := wire.ServerHandshakeV(c, o.PSK, o.Handshake, o.MaxVersion)
+			c.SetDeadline(time.Now().Add(o.Handshake)) // for the token
 			if err == nil {
 				var typ byte
 				var p []byte
 				if typ, p, err = wire.NewReader(c, keys.Recv).Next(); err == nil && typ == wire.TPrioOpen && len(p) == 16 {
-					if ch, ok := o.prio.Load([16]byte(p)); ok {
+					if ch, ok := o.prio.LoadAndDelete([16]byte(p)); ok { // single use
 						c.SetDeadline(time.Time{})
 						select {
 						case ch.(chan prioJoin) <- prioJoin{c: c, w: wire.NewWriter(c, keys.Send)}:
@@ -243,7 +260,8 @@ func (p *gatewayPrio) wait(want uint64, limit time.Duration) error {
 	return nil
 }
 
-func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte) {
+// lost is called if the connection fails after priority frames came over it.
+func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte, lost func()) {
 	c, err := net.DialTimeout("tcp", g.PrioAddr, 5*time.Second)
 	if err != nil {
 		g.Logger.Warn("priority connection failed", "err", err)
@@ -262,7 +280,15 @@ func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte) {
 	}
 	p.c = c
 	p.mu.Unlock()
-	defer p.close()
+	defer func() {
+		p.mu.Lock()
+		broken := !p.closed && p.n > 0
+		p.mu.Unlock()
+		p.close()
+		if broken {
+			lost()
+		}
+	}()
 	if wire.NewWriter(c, keys.Send).Send(wire.TPrioOpen, token[:]) != nil {
 		return
 	}
