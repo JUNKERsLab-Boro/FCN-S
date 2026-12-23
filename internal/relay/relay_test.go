@@ -237,6 +237,7 @@ type rig struct {
 	gwPaced      net.Listener
 	gwRate       int64 // gateway DownlinkRate for the next startGateway
 	prio         bool  // use the priority connection (set before starting)
+	muxTag       bool
 	prioLn       net.Listener
 }
 
@@ -303,7 +304,7 @@ func (r *rig) startGateway() {
 	if r.prio {
 		prioAddr = r.prioLn.Addr().String()
 	}
-	r.gw = &Gateway{PrioAddr: prioAddr, OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
+	r.gw = &Gateway{PrioAddr: prioAddr, MuxTag: r.muxTag, OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
 	go r.gw.Serve(ln)
 }
 

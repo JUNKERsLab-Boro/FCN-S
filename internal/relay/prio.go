@@ -261,13 +261,16 @@ func (p *gatewayPrio) wait(want uint64, limit time.Duration) error {
 }
 
 // lost is called if the connection fails after priority frames came over it.
-func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte, lost func()) {
+func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte, tag []byte, lost func()) {
 	c, err := net.DialTimeout("tcp", g.PrioAddr, 5*time.Second)
 	if err != nil {
 		g.Logger.Warn("priority connection failed", "err", err)
 		return // the origin keeps Keep Alives on the tunnel
 	}
 	defer c.Close()
+	if _, err := c.Write(tag); err != nil {
+		return
+	}
 	keys, err := wire.ClientHandshakeV(c, g.PSK, g.Epoch, g.Handshake, g.MaxVersion)
 	if err != nil {
 		g.Logger.Warn("priority handshake failed", "err", err)

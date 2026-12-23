@@ -21,7 +21,7 @@ const HS_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_SESSIONS: usize = 256;
 
 #[derive(Clone)]
-struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool, th: cc::Th, bind: SocketAddr, mux: bool, prio: Option<SocketAddr> }
+struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool, th: cc::Th, bind: SocketAddr, mux: bool, group: bool, prio: Option<SocketAddr> }
 
 fn split<S: AsyncRead + AsyncWrite + Send + 'static>(s: S) -> (R, W) { let (r, w) = tokio::io::split(s); (Box::new(r), Box::new(w)) }
 fn tcp(s: TcpStream, window: Option<u32>) -> (R, W) {
@@ -37,6 +37,8 @@ fn quic_transport(cfg: &Cfg, bonus: &cc::Bonus) -> Arc<quinn::TransportConfig> {
     if let Some(n) = cfg.window { t.send_window(n.into()); t.stream_receive_window(n.into()); }
     t.keep_alive_interval(Some(Duration::from_secs(5)));
     t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
+    // quinn's default of 100 streams would stall the 101st TCP connection of a shared --mux connection
+    if cfg.mux { t.max_concurrent_bidi_streams(quinn::VarInt::from_u32(2 * MAX_SESSIONS as u32)); }
     Arc::new(t)
 }
 async fn send_msg(w: &mut W, m: &[u8]) -> Result<()> { w.write_all(&(m.len() as u16).to_be_bytes()).await?; w.write_all(m).await?; w.flush().await?; Ok(()) }
@@ -124,34 +126,53 @@ fn helpers(c: &quinn::Connection, cfg: &Cfg, bonus: cc::Bonus) {
     if cfg.dynq { tokio::task::spawn_local(cc::dynamic_queue(c.clone())); }
 }
 
-/// --mux: every TCP connection is one stream of a single shared QUIC connection; streams of the
-/// priority port are sent first. Stream prefix: one class byte (0 bulk, 1 priority).
-async fn mux_client(cfg: Cfg, ep: quinn::Endpoint, mut cc: quinn::ClientConfig) -> Result<()> {
-    let bonus = cc::Bonus::default();
-    cc.transport_config(quic_transport(&cfg, &bonus));
+/// --mux: every TCP connection is one stream of a QUIC connection; streams of the priority port
+/// are sent first. Stream prefix: one class byte (0 bulk, 1 priority). One QUIC connection is
+/// shared by all, or with --group one per 8-byte tag that starts each TCP connection (the two of
+/// one player; see Gateway.MuxTag).
+async fn mux_client(cfg: Cfg, ep: quinn::Endpoint, cc: quinn::ClientConfig) -> Result<()> {
+    type Slot = std::rc::Rc<tokio::sync::Mutex<Option<quinn::Connection>>>;
     let bulk = TcpListener::bind(cfg.listen).await?;
     let prio = TcpListener::bind(cfg.prio.context("--mux needs --prio-listen")?).await?;
-    let shared = std::rc::Rc::new(tokio::sync::Mutex::new(None::<quinn::Connection>));
+    let slots = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::<u64, Slot>::new()));
+    let limit = Arc::new(tokio::sync::Semaphore::new(2 * MAX_SESSIONS));
     loop {
-        let (local, class) = tokio::select! { c = bulk.accept() => (c?.0, 0u8), c = prio.accept() => (c?.0, 1u8) };
-        let (cfg, ep, cc, shared, bonus) = (cfg.clone(), ep.clone(), cc.clone(), shared.clone(), bonus.clone());
+        let (mut local, class) = tokio::select! { c = bulk.accept() => (c?.0, 0u8), c = prio.accept() => (c?.0, 1u8) };
+        let permit = limit.clone().acquire_owned().await?;
+        let (cfg, ep, mut cc, slots) = (cfg.clone(), ep.clone(), cc.clone(), slots.clone());
         tokio::task::spawn_local(async move {
+            let _permit = permit;
             let run = async {
-                let conn = {
-                    let mut slot = shared.lock().await;
-                    match slot.as_ref().filter(|c| c.close_reason().is_none()) {
-                        Some(c) => c.clone(),
-                        None => {
-                            let c = ep.connect_with(cc, cfg.connect, "a2f-fcn")?.await?;
-                            helpers(&c, &cfg, bonus);
-                            slot.insert(c).clone()
+                let tag = if cfg.group { tokio::time::timeout(HS_TIMEOUT, local.read_u64()).await.context("tag timeout")?? } else { 0 };
+                let slot = slots.borrow_mut().entry(tag).or_default().clone();
+                let r = async {
+                    let conn = {
+                        let mut held = slot.lock().await;
+                        match held.as_ref().filter(|c| c.close_reason().is_none()) {
+                            Some(c) => c.clone(),
+                            None => {
+                                // a controller bonus (kick) belongs to one connection
+                                let bonus = cc::Bonus::default();
+                                cc.transport_config(quic_transport(&cfg, &bonus));
+                                let c = ep.connect_with(cc, cfg.connect, "a2f-fcn")?.await?;
+                                helpers(&c, &cfg, bonus);
+                                held.insert(c).clone()
+                            }
                         }
-                    }
-                };
-                let (mut w, r) = conn.open_bi().await?;
-                w.set_priority(class.into())?;
-                w.write_all(&[class]).await?;
-                session(local, Box::new(r), Box::new(w), cfg).await
+                    };
+                    let (mut w, r) = conn.open_bi().await?;
+                    w.set_priority(class.into())?;
+                    w.write_all(&[class]).await?;
+                    session(local, Box::new(r), Box::new(w), cfg.clone()).await
+                }
+                .await;
+                // the last user of a player's connection lets it go, after time to deliver the tail
+                // shortcut: fixed 5 s linger; wait for stream acknowledgement if tails are ever lost
+                if cfg.group && std::rc::Rc::strong_count(&slot) == 2 {
+                    slots.borrow_mut().remove(&tag);
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                r
             };
             if let Err(e) = run.await { eprintln!("session: {e:#}") }
         });
@@ -329,7 +350,7 @@ async fn main() -> Result<()> { tokio::task::LocalSet::new().run_until(run()).aw
 async fn run() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
-    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|quicdg|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc cubic|bbr|newreno|adaptive|bbr-reset] [--window KiB] [--kick] [--frames] [--dyn] [--adapt LOW,HIGH,COUNT] [--bind IP:PORT (QUIC client source)] [--mux --prio-listen|--prio-connect ADDR]";
+    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|quicdg|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc cubic|bbr|newreno|adaptive|bbr-reset] [--window KiB] [--kick] [--frames] [--dyn] [--adapt LOW,HIGH,COUNT] [--bind IP:PORT (QUIC client source)] [--mux --prio-listen|--prio-connect ADDR [--group (client)]]";
     let server_mode = match a.first().map(String::as_str) { Some("server") => true, Some("client") => false, _ => bail!(usage) };
     let crypto = get("--crypto").context(usage)?;
     let psk = match crypto.as_str() {
@@ -352,6 +373,7 @@ async fn run() -> Result<()> {
         window: get("--window").map(|v| v.parse::<u32>().map(|k| k * 1024)).transpose()?,
         bind: get("--bind").unwrap_or_else(|| "0.0.0.0:0".into()).parse()?,
         mux: a.iter().any(|x| x == "--mux"),
+        group: a.iter().any(|x| x == "--group"),
         prio: get(if server_mode { "--prio-connect" } else { "--prio-listen" }).map(|v| v.parse()).transpose()?,
         cert: get("--cert").unwrap_or_else(|| "quic-cert.der".into()),
     };

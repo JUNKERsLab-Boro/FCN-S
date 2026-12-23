@@ -40,7 +40,10 @@ type Gateway struct {
 	Logger     *slog.Logger
 	// PrioAddr, if set, is where the origin's priority listener is reached
 	// (experimental; see Origin.PrioListener).
-	PrioAddr   string
+	PrioAddr string
+	// MuxTag starts each of a session's origin connections with the same 8 random bytes, so
+	// that a sidecar can give them one QUIC connection. Only with such a sidecar in the path.
+	MuxTag     bool
 	MaxVersion int // cap on the tunnel version offered (0: the newest); for tests and rollouts
 	// DownlinkRate, if above 0, paces what is written to each player's connection
 	// to that many bytes per second and lets Keep Alives overtake queued bulk
@@ -343,6 +346,15 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 		return
 	}
 	defer tc.Close()
+	var tag []byte // nil: off
+	if g.MuxTag {
+		tag = make([]byte, 8)
+		rand.Read(tag)
+		if _, err := tc.Write(tag); err != nil {
+			g.Stats.Errors.Add(1)
+			return
+		}
+	}
 	keys, err := wire.ClientHandshakeV(tc, g.PSK, g.Epoch, g.Handshake, g.MaxVersion)
 	if err != nil {
 		g.Stats.Errors.Add(1)
@@ -702,7 +714,7 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 				return false, wire.ErrProtocol
 			}
 			if g.PrioAddr != "" {
-				go g.readPrio(prio, pacer, [16]byte(p), func() { tc.Close() })
+				go g.readPrio(prio, pacer, [16]byte(p), tag, func() { tc.Close() })
 			}
 			return false, nil
 		case wire.TPrioEnd:

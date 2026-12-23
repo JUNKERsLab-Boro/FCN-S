@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"math/rand"
 	"net"
-	"sync"
 	"testing"
 	"time"
 
@@ -86,229 +85,115 @@ func TestServerFilterUnarmedAndGarbage(t *testing.T) {
 	}
 }
 
-// ---- the controller against a simulated line ----
+// ---- the controller against a modelled line ----
 
-// simLine is the path to a player: a buffer (proxy, nginx, kernel) in front of a line
-// that drains at a rate which can change, plus a fixed delay each way. Ping frames
-// that drain come back as Pongs through onPong.
-type simLine struct {
-	mu      sync.Mutex
-	cond    *sync.Cond
-	buf     []byte
-	cap     int
-	rate    float64
-	oneWay  time.Duration
-	closed  bool
-	drained int
-	onPing  func(n uint32)
-	ping    int
-	th      int
-	pend    []byte
-	free    time.Time
+// virtualLine drives a rateControl against a modelled path on a virtual clock: a token
+// bucket (the pacer) fills a buffer that a line drains; a probe every 250 ms goes in behind
+// what the buffer holds and is answered oneWay (plus seeded jitter) after it drains. No
+// goroutines or sleeps, so a run depends only on its arguments, not on the machine's load.
+type virtualLine struct {
+	ctl               *rateControl
+	now               time.Time
+	lineRate, offered float64
+	written, drained  float64
+	credit, backlog   float64
+	jitter            *rand.Rand
+	jitterMax         time.Duration
+	probes, answers   []virtualProbe
 }
 
-func newSimLine(capacity int, rate float64, oneWay time.Duration, ping, th int) *simLine {
-	l := &simLine{cap: capacity, rate: rate, oneWay: oneWay, ping: ping, th: th}
-	l.cond = sync.NewCond(&l.mu)
-	go l.run()
-	return l
+type virtualProbe struct {
+	at, due time.Time
+	written uint64
 }
 
-func (l *simLine) setRate(r float64) { l.mu.Lock(); l.rate = r; l.mu.Unlock() }
-
-func (l *simLine) Write(b []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for len(l.buf)+len(b) > l.cap && len(l.buf) > 0 && !l.closed {
-		l.cond.Wait()
-	}
-	l.buf = append(l.buf, b...)
-	l.cond.Broadcast()
-	return len(b), nil
-}
-
-func (l *simLine) run() {
-	for {
-		l.mu.Lock()
-		for len(l.buf) == 0 && !l.closed {
-			l.cond.Wait()
+// run advances d in 1 ms steps and returns the round trips answered meanwhile.
+func (v *virtualLine) run(d time.Duration) (rtts []time.Duration) {
+	const step, bufCap = time.Millisecond, 4 << 20
+	for end := v.now.Add(d); v.now.Before(end); v.now = v.now.Add(step) {
+		rate := v.ctl.Rate()
+		v.backlog = min(v.backlog+v.offered*step.Seconds(), 16<<20)
+		send := min(v.backlog, bufCap-(v.written-v.drained))
+		if rate > 0 {
+			v.credit = min(v.credit+rate*step.Seconds(), max(rate/20, 4096))
+			send = min(send, v.credit)
+			v.credit -= send
 		}
-		if l.closed {
-			l.mu.Unlock()
-			return
-		}
-		n := min(len(l.buf), 1460)
-		chunk := append([]byte(nil), l.buf[:n]...)
-		l.buf = l.buf[n:]
-		rate := l.rate
-		l.cond.Broadcast()
-		l.mu.Unlock()
-		// pace by a schedule, not a sleep per chunk (a sleep is 1 ms at best)
-		if l.free.Before(time.Now()) {
-			l.free = time.Now()
-		}
-		l.free = l.free.Add(time.Duration(float64(n) / rate * float64(time.Second)))
-		if d := time.Until(l.free); d > time.Millisecond {
-			time.Sleep(d)
-		}
-		l.mu.Lock()
-		l.drained += n
-		l.pend = append(l.pend, chunk...)
-		// find whole probe frames in what drained (they are written whole and are small)
-		for {
-			ok, used := l.takePing()
-			if !ok {
-				break
+		v.written += send
+		v.backlog -= send
+		v.drained = min(v.drained+v.lineRate*step.Seconds(), v.written)
+		for len(v.probes) > 0 && float64(v.probes[0].written) <= v.drained {
+			p := v.probes[0]
+			v.probes = v.probes[1:]
+			p.due = v.now.Add(30*time.Millisecond + time.Duration(v.jitter.Int63n(int64(v.jitterMax)+1)))
+			if n := len(v.answers); n > 0 && p.due.Before(v.answers[n-1].due) {
+				p.due = v.answers[n-1].due // a stream: answers keep their order
 			}
-			l.pend = l.pend[used:]
+			v.answers = append(v.answers, p)
 		}
-		l.mu.Unlock()
-	}
-}
-
-// takePing: is a probe Ping frame at the start of pend? Other bytes before it are skipped by
-// scanning for the frame signature.
-func (l *simLine) takePing() (bool, int) {
-	want := pingFrame(l.ping, l.th, 0)
-	sig := want[:len(want)-4] // length, (data length), id, then the magic's first bytes follow
-	i := bytes.Index(l.pend, append(append([]byte(nil), sig...), 0x46))
-	if i < 0 || len(l.pend) < i+len(want) {
-		if len(l.pend) > 4096 && i < 0 {
-			l.pend = l.pend[len(l.pend)-64:]
+		for len(v.answers) > 0 && !v.answers[0].due.After(v.now) {
+			p := v.answers[0]
+			v.answers = v.answers[1:]
+			rtt := v.now.Sub(p.at)
+			v.ctl.Sample(v.now, rtt, uint64(v.written), p.written)
+			rtts = append(rtts, rtt)
 		}
-		return false, 0
-	}
-	n := binary.BigEndian.Uint32(l.pend[i+len(sig):]) & 0xFFFFF
-	cb := l.onPing
-	delay := l.oneWay
-	go func() { time.Sleep(delay); cb(n) }()
-	return true, i + len(want)
-}
-
-func (l *simLine) close() { l.mu.Lock(); l.closed = true; l.cond.Broadcast(); l.mu.Unlock() }
-
-type adaptiveRun struct {
-	line  *simLine
-	pace  *Pacer
-	ctl   *rateControl
-	rtts  chan time.Duration
-	sent  map[uint32]probeRec
-	smu   sync.Mutex
-	stop  chan struct{}
-	probe int
-}
-
-func startAdaptive(t *testing.T, capacity int, lineRate float64, initial float64) *adaptiveRun {
-	r := &adaptiveRun{stop: make(chan struct{}), sent: map[uint32]probeRec{}, rtts: make(chan time.Duration, 4096)}
-	r.line = newSimLine(capacity, lineRate, 30*time.Millisecond, 59, 256)
-	r.pace = NewPacer(r.line, initial, 16<<20)
-	r.ctl = newRateControl(initial, 20<<10, 64<<20)
-	r.line.onPing = func(n uint32) {
-		r.smu.Lock()
-		rec, ok := r.sent[n]
-		delete(r.sent, n)
-		r.smu.Unlock()
-		if !ok {
-			return
-		}
-		rtt := time.Since(rec.at) // the pong's way back adds the line's one-way delay again (the delay below)
-		r.pace.SetRate(r.ctl.Sample(time.Now(), rtt, r.pace.Written(), rec.written))
-		select {
-		case r.rtts <- rtt:
-		default:
-		}
-	}
-	go func() {
-		tk := time.NewTicker(250 * time.Millisecond)
-		defer tk.Stop()
-		for n := uint32(1); ; n++ {
-			select {
-			case <-r.stop:
-				return
-			case <-tk.C:
-			}
-			r.smu.Lock()
-			r.sent[n] = probeRec{time.Now(), r.pace.Written()}
+		if v.now.UnixMilli()%250 == 0 {
 			var oldest time.Duration
-			for _, v := range r.sent {
-				oldest = max(oldest, time.Since(v.at))
+			for _, q := range [][]virtualProbe{v.answers, v.probes} {
+				if len(q) > 0 {
+					oldest = max(oldest, v.now.Sub(q[0].at))
+				}
 			}
-			r.smu.Unlock()
-			r.pace.SetRate(r.ctl.Tick(time.Now(), oldest, r.pace.Written()))
-			r.pace.WritePrio(pingFrame(59, 256, n))
+			v.ctl.Tick(v.now, oldest, uint64(v.written))
+			v.probes = append(v.probes, virtualProbe{at: v.now, written: uint64(v.written)})
 		}
-	}()
-	return r
-}
-
-func (r *adaptiveRun) close() { close(r.stop); r.pace.Abort(); r.line.close() }
-
-func feed(p *Pacer, secs float64, perSec int, frame []byte) {
-	end := time.Now().Add(time.Duration(secs * float64(time.Second)))
-	for time.Now().Before(end) {
-		p.Write(frame)
-		time.Sleep(time.Duration(float64(len(frame)) / float64(perSec) * float64(time.Second)))
 	}
+	return
 }
 
 // A line much slower than the starting rate: the rate comes down, the queue stays short
 // (small round trips), and when the line speeds up the rate follows.
 func TestAdaptiveFollowsTheLine(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes about 25 s")
-	}
-	r := startAdaptive(t, 4<<20, 40_000, 100_000) // 40 KB/s line, started at 100 KB/s
-	defer r.close()
-	frame := bytes.Repeat([]byte{'x'}, 4000)
-	go feed(r.pace, 45, 500_000, frame) // the server offers 500 KB/s
-	time.Sleep(14 * time.Second)        // the first seconds are the transient: the starting rate was far too high
-	for len(r.rtts) > 0 {
-		<-r.rtts
-	}
-	time.Sleep(8 * time.Second)
-	slow := r.ctl.Rate()
-	var rtts []time.Duration
-drain:
-	for {
-		select {
-		case d := <-r.rtts:
-			rtts = append(rtts, d)
-		default:
-			break drain
+	for _, jit := range []time.Duration{0, 10 * time.Millisecond, 30 * time.Millisecond} {
+		for seed := int64(1); seed <= 5; seed++ {
+			v := &virtualLine{ctl: newRateControl(100_000, 20<<10, 64<<20), now: time.Unix(1000, 0),
+				lineRate: 40_000, offered: 500_000, jitter: rand.New(rand.NewSource(seed)), jitterMax: jit}
+			v.run(14 * time.Second) // the transient: the starting rate was far too high
+			var worst time.Duration
+			rtts := v.run(8 * time.Second)
+			for _, d := range rtts {
+				worst = max(worst, d)
+			}
+			slow := v.ctl.Rate()
+			v.lineRate = 400_000
+			v.run(14 * time.Second)
+			fast := v.ctl.Rate()
+			t.Logf("jitter %v seed %d: slow %.0f KB/s, %d answers, worst %v; fast %.0f KB/s", jit, seed, slow/1000, len(rtts), worst, fast/1000)
+			if slow > 100_000 || slow < 20_000 {
+				t.Errorf("jitter %v seed %d: rate %.0f B/s on a 40 KB/s line", jit, seed, slow)
+			}
+			if len(rtts) < 8 || worst > 1500*time.Millisecond {
+				t.Errorf("jitter %v seed %d: queue not kept short: %d answers, worst %v", jit, seed, len(rtts), worst)
+			}
+			if fast != 0 && fast < 150_000 {
+				t.Errorf("jitter %v seed %d: rate did not recover: %.0f B/s", jit, seed, fast)
+			}
 		}
-	}
-	var worst time.Duration
-	for _, d := range rtts {
-		worst = max(worst, d)
-	}
-	t.Logf("settled on a 40 KB/s line: rate %.0f KB/s, %d probe answers in 8 s, worst round trip %v", slow/1000, len(rtts), worst)
-	if slow > 100_000 || slow < 20_000 {
-		t.Fatalf("rate %.0f B/s on a 40 KB/s line", slow)
-	}
-	if len(rtts) < 8 || worst > 1500*time.Millisecond {
-		t.Fatalf("queue not kept short: %d answers, worst round trip %v", len(rtts), worst)
-	}
-	r.line.setRate(400_000) // the line improves
-	time.Sleep(14 * time.Second)
-	fast := r.ctl.Rate()
-	t.Logf("12 s after the line got 10x faster: rate %.0f KB/s", fast/1000)
-	if fast != 0 && fast < 150_000 {
-		t.Fatalf("rate did not recover: %.0f B/s", fast)
 	}
 }
 
 // A healthy fast line is not limited for long.
 func TestAdaptiveUnlimitsAFastLine(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes about 10 s")
-	}
-	r := startAdaptive(t, 4<<20, 20_000_000, 100_000)
-	defer r.close()
-	frame := bytes.Repeat([]byte{'x'}, 8000)
-	go feed(r.pace, 9, 3_000_000, frame)
-	time.Sleep(9 * time.Second)
-	if rate := r.ctl.Rate(); rate != 0 && rate < 3_000_000 {
-		t.Fatalf("rate still %.0f B/s on a 20 MB/s line", rate)
+	for _, jit := range []time.Duration{0, 10 * time.Millisecond, 30 * time.Millisecond} {
+		for seed := int64(1); seed <= 20; seed++ {
+			v := &virtualLine{ctl: newRateControl(100_000, 20<<10, 64<<20), now: time.Unix(1000, 0),
+				lineRate: 20_000_000, offered: 3_000_000, jitter: rand.New(rand.NewSource(seed)), jitterMax: jit}
+			v.run(9 * time.Second)
+			if rate := v.ctl.Rate(); rate != 0 && rate < 3_000_000 {
+				t.Errorf("jitter %v seed %d: rate still %.0f B/s on a 20 MB/s line", jit, seed, rate)
+			}
+		}
 	}
 }
 
