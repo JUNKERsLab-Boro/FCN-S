@@ -21,7 +21,7 @@ const HS_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_SESSIONS: usize = 256;
 
 #[derive(Clone)]
-struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool }
+struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool, th: cc::Th, bind: SocketAddr, mux: bool, prio: Option<SocketAddr> }
 
 fn split<S: AsyncRead + AsyncWrite + Send + 'static>(s: S) -> (R, W) { let (r, w) = tokio::io::split(s); (Box::new(r), Box::new(w)) }
 fn tcp(s: TcpStream, window: Option<u32>) -> (R, W) {
@@ -31,9 +31,9 @@ fn tcp(s: TcpStream, window: Option<u32>) -> (R, W) {
     split(s)
 }
 fn kcp_cfg() -> KcpConfig { KcpConfig { nodelay: KcpNoDelayConfig::fastest(), wnd_size: (512, 512), stream: true, ..Default::default() } }
-fn quic_transport(cfg: &Cfg) -> Arc<quinn::TransportConfig> {
+fn quic_transport(cfg: &Cfg, bonus: &cc::Bonus) -> Arc<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
-    t.congestion_controller_factory(Arc::new(cc::Factory(cfg.cc)));
+    t.congestion_controller_factory(Arc::new(cc::Factory { mode: cfg.cc, th: cfg.th, bonus: bonus.clone() }));
     if let Some(n) = cfg.window { t.send_window(n.into()); t.stream_receive_window(n.into()); }
     t.keep_alive_interval(Some(Duration::from_secs(5)));
     t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
@@ -119,9 +119,59 @@ async fn parity(local: TcpStream, r: Vec<R>, w: Vec<W>, cfg: &Cfg) -> Result<()>
 /// Dropping a QUIC connection discards unacknowledged tail bytes; wait for the peer to close first.
 async fn linger(c: &quinn::Connection) { let _ = tokio::time::timeout(Duration::from_secs(5), c.closed()).await; }
 
-fn helpers(c: &quinn::Connection, cfg: &Cfg) {
-    if cfg.kick { tokio::task::spawn_local(cc::kick(c.clone())); }
+fn helpers(c: &quinn::Connection, cfg: &Cfg, bonus: cc::Bonus) {
+    if cfg.kick { tokio::task::spawn_local(cc::kick(c.clone(), bonus)); }
     if cfg.dynq { tokio::task::spawn_local(cc::dynamic_queue(c.clone())); }
+}
+
+/// --mux: every TCP connection is one stream of a single shared QUIC connection; streams of the
+/// priority port are sent first. Stream prefix: one class byte (0 bulk, 1 priority).
+async fn mux_client(cfg: Cfg, ep: quinn::Endpoint, mut cc: quinn::ClientConfig) -> Result<()> {
+    let bonus = cc::Bonus::default();
+    cc.transport_config(quic_transport(&cfg, &bonus));
+    let bulk = TcpListener::bind(cfg.listen).await?;
+    let prio = TcpListener::bind(cfg.prio.context("--mux needs --prio-listen")?).await?;
+    let shared = std::rc::Rc::new(tokio::sync::Mutex::new(None::<quinn::Connection>));
+    loop {
+        let (local, class) = tokio::select! { c = bulk.accept() => (c?.0, 0u8), c = prio.accept() => (c?.0, 1u8) };
+        let (cfg, ep, cc, shared, bonus) = (cfg.clone(), ep.clone(), cc.clone(), shared.clone(), bonus.clone());
+        tokio::task::spawn_local(async move {
+            let run = async {
+                let conn = {
+                    let mut slot = shared.lock().await;
+                    match slot.as_ref().filter(|c| c.close_reason().is_none()) {
+                        Some(c) => c.clone(),
+                        None => {
+                            let c = ep.connect_with(cc, cfg.connect, "a2f-fcn")?.await?;
+                            helpers(&c, &cfg, bonus);
+                            slot.insert(c).clone()
+                        }
+                    }
+                };
+                let (mut w, r) = conn.open_bi().await?;
+                w.set_priority(class.into())?;
+                w.write_all(&[class]).await?;
+                session(local, Box::new(r), Box::new(w), cfg).await
+            };
+            if let Err(e) = run.await { eprintln!("session: {e:#}") }
+        });
+    }
+}
+async fn mux_server(conn: quinn::Connection, cfg: Cfg) -> Result<()> {
+    loop {
+        let (w, mut r) = conn.accept_bi().await?;
+        let cfg = cfg.clone();
+        tokio::task::spawn_local(async move {
+            let run = async {
+                let class = r.read_u8().await?;
+                let to = match class { 0 => cfg.connect, 1 => cfg.prio.context("--mux needs --prio-connect")?, c => bail!("unknown stream class {c}") };
+                w.set_priority(class.into())?;
+                let local = TcpStream::connect(to).await?;
+                session(local, Box::new(r), Box::new(w), cfg).await
+            };
+            if let Err(e) = run.await { eprintln!("session: {e:#}") }
+        });
+    }
 }
 
 async fn client(cfg: Cfg) -> Result<()> {
@@ -129,12 +179,15 @@ async fn client(cfg: Cfg) -> Result<()> {
     let quic = if cfg.transport.starts_with("quic") {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(std::fs::read(&cfg.cert).context("read server certificate")?.into())?;
-        let mut cc = quinn::ClientConfig::with_root_certificates(Arc::new(roots))?;
-        cc.transport_config(quic_transport(&cfg));
-        let mut ep = quinn::Endpoint::client("0.0.0.0:0".parse()?)?;
-        ep.set_default_client_config(cc);
-        Some(ep)
+        let cc = quinn::ClientConfig::with_root_certificates(Arc::new(roots))?;
+        Some((quinn::Endpoint::client(cfg.bind)?, cc))
     } else { None };
+    if cfg.mux {
+        ensure!(cfg.transport == "quic", "--mux takes --transport quic");
+        drop(l);
+        let (ep, cc) = quic.context("no endpoint")?;
+        return mux_client(cfg, ep, cc).await;
+    }
     let limit = Arc::new(tokio::sync::Semaphore::new(MAX_SESSIONS));
     loop {
         let (local, _) = l.accept().await?;
@@ -147,8 +200,11 @@ async fn client(cfg: Cfg) -> Result<()> {
                     "tcp" => { let (r, w) = tcp(TcpStream::connect(cfg.connect).await?, None); session(local, r, w, cfg).await }
                     "kcp" => { let (r, w) = split(KcpStream::connect(&kcp_cfg(), cfg.connect).await?); session(local, r, w, cfg).await }
                     "quic" => {
-                        let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
-                        helpers(&conn, &cfg);
+                        let (ep, mut cc) = quic.context("no endpoint")?;
+                        let bonus = cc::Bonus::default();
+                        cc.transport_config(quic_transport(&cfg, &bonus));
+                        let conn = ep.connect_with(cc, cfg.connect, "a2f-fcn")?.await?;
+                        helpers(&conn, &cfg, bonus);
                         let (mut w, r) = conn.open_bi().await?;
                         if cfg.frames {
                             ensure!(cfg.psk.is_none(), "--frames takes --crypto none");
@@ -163,14 +219,20 @@ async fn client(cfg: Cfg) -> Result<()> {
                         Ok(())
                     }
                     "quicdg" => {
-                        let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
-                        helpers(&conn, &cfg);
+                        let (ep, mut cc) = quic.context("no endpoint")?;
+                        let bonus = cc::Bonus::default();
+                        cc.transport_config(quic_transport(&cfg, &bonus));
+                        let conn = ep.connect_with(cc, cfg.connect, "a2f-fcn")?.await?;
+                        helpers(&conn, &cfg, bonus);
                         let (mut w, r) = conn.open_bi().await?;
                         w.write_all(&[1]).await?; // makes the stream visible to the peer
                         dg::run(&conn, local, w, r).await
                     }
                     "quicpar" => {
-                        let conn = quic.context("no endpoint")?.connect(cfg.connect, "a2f-fcn")?.await?;
+                        let (ep, mut cc) = quic.context("no endpoint")?;
+                        let bonus = cc::Bonus::default();
+                        cc.transport_config(quic_transport(&cfg, &bonus));
+                        let conn = ep.connect_with(cc, cfg.connect, "a2f-fcn")?.await?;
                         let (mut r, mut w): (Vec<R>, Vec<W>) = (vec![], vec![]);
                         for _ in 0..3 { let (s, x) = conn.open_bi().await?; w.push(Box::new(s)); r.push(Box::new(x)); }
                         parity(local, r, w, &cfg).await?;
@@ -210,17 +272,20 @@ async fn server(cfg: Cfg) -> Result<()> {
             let ck = rcgen::generate_simple_self_signed(vec!["a2f-fcn".into()])?;
             std::fs::write(&cfg.cert, ck.cert.der())?;
             let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.key_pair.serialize_der().into());
-            let mut sc = quinn::ServerConfig::with_single_cert(vec![ck.cert.der().clone()], key)?;
-            sc.transport_config(quic_transport(&cfg));
-            let ep = quinn::Endpoint::server(sc, cfg.listen)?;
+            let sc = quinn::ServerConfig::with_single_cert(vec![ck.cert.der().clone()], key)?;
+            let ep = quinn::Endpoint::server(sc.clone(), cfg.listen)?;
             while let Some(inc) = ep.accept().await {
                 let p = limit.clone().acquire_owned().await?;
                 let cfg = cfg.clone();
+                let mut sc = sc.clone();
+                let bonus = cc::Bonus::default();
+                sc.transport_config(quic_transport(&cfg, &bonus));
                 tokio::task::spawn_local(async move {
                     let _permit = p;
                     let run = async {
-                        let conn = inc.await?;
-                        helpers(&conn, &cfg);
+                        let conn = inc.accept_with(Arc::new(sc))?.await?;
+                        helpers(&conn, &cfg, bonus);
+                        if cfg.mux { return mux_server(conn, cfg).await; }
                         if cfg.transport == "quicdg" {
                             let (w, mut r) = conn.accept_bi().await?;
                             r.read_u8().await?;
@@ -264,7 +329,7 @@ async fn main() -> Result<()> { tokio::task::LocalSet::new().run_until(run()).aw
 async fn run() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
-    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|quicdg|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc cubic|bbr|newreno|adaptive|bbr-reset] [--window KiB] [--kick] [--frames] [--dyn]";
+    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|quicdg|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc cubic|bbr|newreno|adaptive|bbr-reset] [--window KiB] [--kick] [--frames] [--dyn] [--adapt LOW,HIGH,COUNT] [--bind IP:PORT (QUIC client source)] [--mux --prio-listen|--prio-connect ADDR]";
     let server_mode = match a.first().map(String::as_str) { Some("server") => true, Some("client") => false, _ => bail!(usage) };
     let crypto = get("--crypto").context(usage)?;
     let psk = match crypto.as_str() {
@@ -281,9 +346,13 @@ async fn run() -> Result<()> {
         orig: crypto == "orig",
         cc: match get("--cc").as_deref() { None | Some("cubic") => cc::Mode::Cubic, Some("bbr") => cc::Mode::Bbr, Some("newreno") => cc::Mode::NewReno, Some("adaptive") => cc::Mode::Adaptive, Some("bbr-reset") => cc::Mode::BbrReset, _ => bail!(usage) },
         kick: a.iter().any(|x| x == "--kick"),
+        th: get("--adapt").map(|v| v.parse()).transpose()?.unwrap_or_default(),
         frames: a.iter().any(|x| x == "--frames"),
         dynq: a.iter().any(|x| x == "--dyn"),
         window: get("--window").map(|v| v.parse::<u32>().map(|k| k * 1024)).transpose()?,
+        bind: get("--bind").unwrap_or_else(|| "0.0.0.0:0".into()).parse()?,
+        mux: a.iter().any(|x| x == "--mux"),
+        prio: get(if server_mode { "--prio-connect" } else { "--prio-listen" }).map(|v| v.parse()).transpose()?,
         cert: get("--cert").unwrap_or_else(|| "quic-cert.der".into()),
     };
     if server_mode { server(cfg).await } else { client(cfg).await }
