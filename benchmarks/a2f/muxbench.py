@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """N players, each with a bulk and a keep-alive TCP connection, through the sidecar layouts.
 Root in a disposable pod only (netem on lo). Usage: muxbench.py LAYOUT NET LOAD PLAYERS SECONDS
-LAYOUT tcp-2 | quic-2 | mux-player | mux-shared, optionally +FLAG... (sidecar flags, e.g. +--cc+bbr)
+LAYOUT tcp-2 | quic-2 | mux-player | mux-shared | mux-split, optionally +FLAG... (sidecar flags, e.g. +--cc+bbr)
 NET    a key of NET below; LOAD equal | heavy | stall | cut | kill"""
 import asyncio, json, os, random, struct, subprocess, sys, time
+from netbench import oversize
 
 BIN = os.environ.get('BIN', '/work/fcn/target/release/a2f-fcn')
 ORIGIN, SRV, CLI = 9000, 9100, 9200
@@ -92,6 +93,8 @@ def start(layout, flags):
         procs.append(subprocess.Popen([BIN, *a, '--transport', 'quic', '--crypto', 'none', *flags], stderr=open(f'/tmp/side{len(procs)}.log', 'w')))
     if layout == 'quic-2':
         pairs = [(SRV + k, ORIGIN + k, CLI + k, []) for k in (0, 1)]
+    elif layout == 'mux-split':  # all players share one connection for bulk, another for priority
+        pairs = [(SRV + k, ORIGIN + k, CLI + 10 * k, ['mux']) for k in (0, 1)]
     else:
         pairs = [(SRV, ORIGIN, CLI, ['mux'])]
     for k, (s, o, c, mux) in enumerate(pairs):
@@ -100,10 +103,10 @@ def start(layout, flags):
              *(['--mux', '--prio-connect', f'127.0.0.1:{ORIGIN + 1}'] if mux else []))
         time.sleep(0.3)
         side('client', '--listen', f'127.0.0.1:{c}', '--connect', f'127.0.0.1:{s}', '--cert', cert,
-             *(['--mux', '--prio-listen', f'127.0.0.1:{CLI + 1}'] if mux else []),
+             *(['--mux', '--prio-listen', f'127.0.0.1:{c + 1}'] if mux else []),
              *(['--group'] if layout == 'mux-player' else []))
     time.sleep(0.3)
-    return procs, CLI, CLI + 1
+    return procs, CLI, CLI + (10 if layout == 'mux-split' else 1)
 
 def netem(args, tcp):
     sh('tc qdisc del dev lo root 2>/dev/null || true')
@@ -126,12 +129,16 @@ def pct(v, q): return round(v[min(len(v) - 1, int(len(v) * q))] * 1000, 1) if v 
 async def main(spec, net, load, n, secs):
     os.environ['A2F_NO_GSO'] = '1'
     layout, *flags = spec.split('+')
+    sh('iptables -C OUTPUT -o lo -m length --length 1501:65535 2>/dev/null || iptables -I OUTPUT -o lo -m length --length 1501:65535')
+    sh('ip link set lo mtu 1500; ethtool -K lo tso off gso off gro off tx-udp-segmentation off')
+    sh('ip link set lo gso_max_size 1500 gso_max_segs 1')
     servers = [await asyncio.start_server(origin_bulk, '127.0.0.1', ORIGIN, backlog=1024),
                await asyncio.start_server(origin_prio, '127.0.0.1', ORIGIN + 1, backlog=1024)]
     procs, port_b, port_p = start(layout, flags)
     res = dict(layout=spec, net=net, load=load, players=n, secs=secs, rate=int(os.environ.get('RATE', 0)), stalled=int(os.environ.get('STALL', 1)) if load == 'stall' else 0)
     try:
         netem(NET[net], not procs)
+        oversize()
         ps = [dict(bytes=0, bad=0, sent=0, rtts=[], ended=[]) for _ in range(n)]
         t0 = time.monotonic(); end = t0 + secs
         tasks = [asyncio.create_task(player(i, 100_000 if load == 'heavy' and i else int(os.environ.get('RATE', 0)),
@@ -140,15 +147,19 @@ async def main(spec, net, load, n, secs):
         restored = None
         await asyncio.sleep(secs / 3)
         if net == 'outage':
-            netem('loss 100%', not procs); await asyncio.sleep(3); netem(NET[net], not procs); restored = time.monotonic()
+            netem('loss 100%', not procs); await asyncio.sleep(float(os.environ.get('OUTAGE', 3))); netem(NET[net], not procs); restored = time.monotonic()
         if load == 'cut':
             ps[0]['pw'].close()
-        if load == 'kill':
-            procs[-1].kill()
-            await asyncio.sleep(secs / 3); res['origin_bulk_open_after_kill'] = open_bulk
+        if load in ('kill', 'term'):  # the client sidecar dies / is shut down
+            victims = [p for i, p in enumerate(procs) if i % 2] if procs else []
+            for p in victims: p.kill() if load == 'kill' else p.terminate()
+            gone_at = time.monotonic()
+            await asyncio.sleep(5); res['origin_bulk_open_after_5s'] = open_bulk
+            while open_bulk and time.monotonic() - gone_at < 120: await asyncio.sleep(0.5)
+            res['reclaim_s'] = None if open_bulk else round(time.monotonic() - gone_at, 1)
         await asyncio.gather(*tasks, return_exceptions=True)
         q = next(q for q in json.loads(sh('tc -s -j qdisc show dev lo')) if q['kind'] == 'netem')
-        res['wire_bytes'], res['drops'] = q['bytes'], q['drops']
+        res['wire_bytes'], res['drops'], res['oversize'] = q['bytes'], q['drops'], oversize()
         every = sorted(r for p in ps for _, r in p['rtts'])
         res.update(ka_p50=pct(every, .5), ka_p95=pct(every, .95), ka_p99=pct(every, .99), ka_max=pct(every, 1),
                    ka_missing=sum(p['sent'] - len(p['rtts']) for p in ps), bad=sum(p['bad'] for p in ps),
@@ -157,8 +168,8 @@ async def main(spec, net, load, n, secs):
         rates = [p['bytes'] for p in ps][int(os.environ.get('STALL', 1)) if load == 'stall' else int(load in ('heavy', 'cut')):]
         if rates and any(rates):
             res['jain'] = round(sum(rates) ** 2 / (len(rates) * sum(x * x for x in rates)), 4)
-        if n <= 16:
-            res['per_player'] = [dict(mb=round(p['bytes'] / 1e6, 2), ka_max=pct(sorted(r for _, r in p['rtts']), 1)) for p in ps]
+        if n <= 32:
+            res['per_player'] = [dict(mb=round(p['bytes'] / 1e6, 2), ka_p50=pct(v, .5), ka_p99=pct(v, .99), ka_max=pct(v, 1)) for p in ps for v in [sorted(r for _, r in p['rtts'])]]
         if restored:
             back = [next((t - restored for t, _ in p['rtts'] if t > restored), None) for p in ps]
             res['recover_max_s'] = None if None in back else round(max(back), 2)

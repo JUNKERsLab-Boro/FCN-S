@@ -37,9 +37,16 @@ def netem(args, *ports):
     sh(f'tc qdisc add dev lo parent 1:4 handle 40: netem {args}')
     for d, port in ((d, p) for d in ('sport', 'dport') for p in ports):
         sh(f'tc filter add dev lo parent 1: protocol ip u32 match ip {d} {port} 0xffff flowid 1:4')
-def wire():  # bytes (L2 frames incl. IP/UDP/TCP headers) and drops that went through netem
+def wire():  # bytes (L2 frames incl. IP/UDP/TCP headers), drops and packets that went through netem
     for q in json.loads(sh('tc -s -j qdisc show dev lo')):
-        if q['kind'] == 'netem': return q['bytes'], q['drops']
+        if q['kind'] == 'netem': return q['bytes'], q['drops'], q['packets']
+
+def oversize():
+    """skbs over the MTU handed to lo since the last call. netem queues and drops such a batch (GSO) as one
+    packet, and tc counts its segments, so only a rule in front of the qdisc sees it."""
+    n = int(sh('iptables -nvxL OUTPUT | awk "/length 1501:65535/{print \\$1; exit}"'))
+    sh('iptables -Z OUTPUT')
+    return n
 
 DATA = random.Random(1).randbytes(SIZE)
 BOUND = False  # set for 'bq' runs: the origin keeps its own queue short, as the Gateway/Origin would
@@ -130,13 +137,15 @@ async def run(variant, cond):
         port = CLI
     try:
         netem(NET[cond], SRV if procs else ORIGIN)
+        oversize()
         if cond.startswith('multi'):
             n = int(cond[5:].split('-')[0]); all_ = await asyncio.gather(*(client(port, None) for _ in range(n)))
             rate = [a['bytes'] / a['secs'] for a in all_]
             res = dict(done=all(a['done'] for a in all_), players=n, secs=max(a['secs'] for a in all_), jain=round(sum(rate) ** 2 / (n * sum(x * x for x in rate)), 4),
                        ping_p95=max(a['ping_p95'] or LIMIT * 1000 for a in all_), chat_p95=max(a['chat_p95'] or 0 for a in all_), stall_ms=max(a['stall_ms'] for a in all_))
         else: res = await client(port, cond if 'outage' in cond or cond in STEP else None)
-        res['wire_bytes'], res['drops'] = wire()
+        res['wire_bytes'], res['drops'], res['wire_pkts'] = wire()
+        res['oversize'] = oversize()
         if procs:
             res['cpu_s'] = round(sum(proc(p.pid)[0] for p in procs), 2); res['hwm_kb'] = max(proc(p.pid)[1] for p in procs)
     finally:
@@ -147,10 +156,17 @@ async def run(variant, cond):
     return res
 
 async def main():
-    os.environ['A2F_NO_GSO'] = '1'  # netem on lo would queue a GSO batch as one packet
+    if not os.environ.get('GSO'):  # GSO=1: control runs that reproduce the old, distorted setup
+        os.environ['A2F_NO_GSO'] = '1'
     open('/tmp/psk', 'wb').write(os.urandom(32))
     # segmentation offloads would hand netem 64 KiB super-packets and favour TCP
     sh('ip link set lo mtu 1500; ethtool -K lo tso off gso off gro off tx-udp-segmentation off')
+    # TCP builds GSO skbs whatever ethtool says (Linux 4.18+): only the size limits stop netem seeing super-packets
+    sh('ip link set lo gso_max_size ' + ('65536 gso_max_segs 65535' if os.environ.get('GSO') else '1500 gso_max_segs 1'))
+    sh('iptables -C OUTPUT -o lo -m length --length 1501:65535 2>/dev/null || iptables -I OUTPUT -o lo -m length --length 1501:65535')
+    feat = sh('ethtool -k lo')
+    print('offloads:', '; '.join(l.strip() for l in feat.splitlines() if any(k in l for k in ('segmentation', 'receive-offload'))),
+          '| GSO=' + os.environ.get('GSO', '0'), file=sys.stderr, flush=True)
     srv = await asyncio.start_server(origin, '127.0.0.1', ORIGIN)
     conds = sys.argv[1].split(',') if len(sys.argv) > 1 else list(NET)
     for rep in range(int(os.environ.get('REPS', 3))):

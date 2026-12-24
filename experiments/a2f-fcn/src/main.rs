@@ -22,7 +22,7 @@ const MAX_SESSIONS: usize = 256;
 const MUX_STREAM_WINDOW: u64 = 256 * 1024;
 
 #[derive(Clone)]
-struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool, th: cc::Th, bind: SocketAddr, mux: bool, group: bool, prio: Option<SocketAddr> }
+struct Cfg { server: bool, listen: SocketAddr, connect: SocketAddr, transport: String, psk: Option<[u8; 32]>, orig: bool, cert: String, cc: cc::Mode, window: Option<u32>, kick: bool, frames: bool, dynq: bool, th: cc::Th, bind: SocketAddr, mux: bool, group: bool, prio: Option<SocketAddr>, idle: u64 }
 
 fn split<S: AsyncRead + AsyncWrite + Send + 'static>(s: S) -> (R, W) { let (r, w) = tokio::io::split(s); (Box::new(r), Box::new(w)) }
 fn tcp(s: TcpStream, window: Option<u32>) -> (R, W) {
@@ -39,7 +39,8 @@ fn quic_transport(cfg: &Cfg, bonus: &cc::Bonus) -> Arc<quinn::TransportConfig> {
     // netem on lo queues and drops a GSO batch as one packet: lab runs under netem turn GSO off
     if std::env::var_os("A2F_NO_GSO").is_some() { t.enable_segmentation_offload(false); }
     t.keep_alive_interval(Some(Duration::from_secs(5)));
-    t.max_idle_timeout(Some(Duration::from_secs(90).try_into().unwrap()));
+    // how long a vanished peer (killed, not shut down) keeps its sessions; outages shorter than this survive
+    t.max_idle_timeout(Some(Duration::from_secs(cfg.idle).try_into().expect("--idle")));
     // quinn's default of 100 streams would stall the 101st TCP connection of a shared --mux connection
     // quinn's send window (10 MB, unsent data included) is per connection: a few streams fill it
     // and the others starve. Give every stream its own share; memory is bounded by the product.
@@ -210,7 +211,9 @@ async fn client(cfg: Cfg) -> Result<()> {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(std::fs::read(&cfg.cert).context("read server certificate")?.into())?;
         let cc = quinn::ClientConfig::with_root_certificates(Arc::new(roots))?;
-        Some((quinn::Endpoint::client(cfg.bind)?, cc))
+        let ep = quinn::Endpoint::client(cfg.bind)?;
+        ENDPOINT.with(|e| *e.borrow_mut() = Some(ep.clone()));
+        Some((ep, cc))
     } else { None };
     if cfg.mux {
         ensure!(cfg.transport == "quic", "--mux takes --transport quic");
@@ -304,6 +307,7 @@ async fn server(cfg: Cfg) -> Result<()> {
             let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.key_pair.serialize_der().into());
             let sc = quinn::ServerConfig::with_single_cert(vec![ck.cert.der().clone()], key)?;
             let ep = quinn::Endpoint::server(sc.clone(), cfg.listen)?;
+            ENDPOINT.with(|e| *e.borrow_mut() = Some(ep.clone()));
             while let Some(inc) = ep.accept().await {
                 let p = limit.clone().acquire_owned().await?;
                 let cfg = cfg.clone();
@@ -354,12 +358,25 @@ async fn server(cfg: Cfg) -> Result<()> {
 
 // Single thread: upstream's A2FSender holds a ThreadRng and is not Send; all variants run alike.
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> { tokio::task::LocalSet::new().run_until(run()).await }
+async fn main() -> Result<()> {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let mut int = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        tokio::select! { r = run() => return r, _ = term.recv() => {}, _ = int.recv() => {} }
+        // tell the peer, so it frees the sessions now instead of after the idle timeout
+        if let Some(ep) = ENDPOINT.with(|e| e.borrow_mut().take()) {
+            ep.close(0u32.into(), b"shutdown");
+            let _ = tokio::time::timeout(Duration::from_secs(2), ep.wait_idle()).await;
+        }
+        Ok(())
+    }).await
+}
+thread_local! { static ENDPOINT: std::cell::RefCell<Option<quinn::Endpoint>> = const { std::cell::RefCell::new(None) }; }
 
 async fn run() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
-    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|quicdg|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc cubic|bbr|newreno|adaptive|bbr-reset] [--window KiB] [--kick] [--frames] [--dyn] [--adapt LOW,HIGH,COUNT] [--bind IP:PORT (QUIC client source)] [--mux --prio-listen|--prio-connect ADDR [--group (client)]]";
+    let usage = "usage: a2f-fcn client|server --listen A --connect B --transport tcp|quic|quicpar|quicdg|kcp --crypto none|a2f|orig [--psk-file F] [--cert F] [--cc cubic|bbr|newreno|adaptive|bbr-reset] [--window KiB] [--kick] [--frames] [--dyn] [--adapt LOW,HIGH,COUNT] [--idle SECS (QUIC, 90)] [--bind IP:PORT (QUIC client source)] [--mux --prio-listen|--prio-connect ADDR [--group (client)]]";
     let server_mode = match a.first().map(String::as_str) { Some("server") => true, Some("client") => false, _ => bail!(usage) };
     let crypto = get("--crypto").context(usage)?;
     let psk = match crypto.as_str() {
@@ -380,6 +397,7 @@ async fn run() -> Result<()> {
         frames: a.iter().any(|x| x == "--frames"),
         dynq: a.iter().any(|x| x == "--dyn"),
         window: get("--window").map(|v| v.parse::<u32>().map(|k| k * 1024)).transpose()?,
+        idle: get("--idle").map(|v| v.parse()).transpose()?.unwrap_or(90),
         bind: get("--bind").unwrap_or_else(|| "0.0.0.0:0".into()).parse()?,
         mux: a.iter().any(|x| x == "--mux"),
         group: a.iter().any(|x| x == "--group"),
