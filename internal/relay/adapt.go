@@ -154,13 +154,36 @@ type rateControl struct {
 	prevWritten uint64
 	slowStart   bool    // doubling until the first sign of a queue
 	drain       float64 // smoothed drain rate seen while a queue stood (bytes/s), 0: unknown
+	line        float64 // the drain rate, kept after the queue is gone (lineAt: when last measured)
+	lineAt      time.Time
+	tune        rateTune
 
 	Updates, Decreases, Increases uint64
 	TickDecreases, Undone         uint64 // decreases caused by a probe that stayed unanswered
 }
 
+// rateTune are the knobs compared by TestAdaptiveSweep.
+type rateTune struct {
+	floor float64       // never cut below this share of the measured line rate (0: off)
+	hold  time.Duration // no increase this long after a decrease
+	gap   time.Duration // at least this long between decreases
+	up    float64       // increase per answer outside slow start
+}
+
+// floor 0.85: without it decreases piled up while the old queue was still there and a 40 KB/s
+// line swung down to the 20 KiB/s minimum (TestAdaptiveSweep, F9A8).
+var defaultTune = rateTune{floor: 0.85, gap: 250 * time.Millisecond, up: 1.12}
+
+// cut applies the floor to a decreased rate.
+func (c *rateControl) cut(now time.Time, r float64) float64 {
+	if c.line > 0 && now.Sub(c.lineAt) < 10*time.Second {
+		r = math.Max(r, c.tune.floor*c.line)
+	}
+	return math.Max(c.min, r)
+}
+
 func newRateControl(initial, min, max float64) *rateControl {
-	return &rateControl{rate: initial, min: min, max: max, target: 40 * time.Millisecond, slowStart: true}
+	return &rateControl{rate: initial, min: min, max: max, target: 40 * time.Millisecond, slowStart: true, tune: defaultTune}
 }
 
 func (c *rateControl) minimum() time.Duration {
@@ -185,7 +208,7 @@ func (c *rateControl) Tick(now time.Time, oldest time.Duration, written uint64) 
 	if m := c.minimum(); m > 0 {
 		limit = m + 8*c.target
 	}
-	if oldest > limit && now.Sub(c.lastDec) > 250*time.Millisecond {
+	if oldest > limit && now.Sub(c.lastDec) > c.tune.gap {
 		c.lastDec = now
 		c.slowStart = false
 		c.Decreases++
@@ -200,7 +223,7 @@ func (c *rateControl) Tick(now time.Time, oldest time.Duration, written uint64) 
 		if c.undo == 0 {
 			c.undo, c.undoAt = base, now
 		}
-		c.rate = math.Max(c.min, base*0.7)
+		c.rate = math.Min(base, c.cut(now, base*0.7))
 	}
 	return c.rate
 }
@@ -236,6 +259,7 @@ func (c *rateControl) Sample(now time.Time, rtt time.Duration, written, writtenA
 			} else {
 				c.drain = 0.5*c.drain + 0.5*d
 			}
+			c.line, c.lineAt = c.drain, now
 		}
 	}
 	// answers that arrive together after a long silence: the stream was stalled
@@ -262,11 +286,11 @@ func (c *rateControl) Sample(now time.Time, rtt time.Duration, written, writtenA
 	c.lastUpd, c.sent0 = now, written
 	switch {
 	case qd > 2*target:
-		if now.Sub(c.lastDec) > 250*time.Millisecond {
+		if now.Sub(c.lastDec) > c.tune.gap {
 			c.lastDec = now
 			c.slowStart = false
 			c.Decreases++
-			base := c.rate
+			was, base := c.rate, c.rate
 			if base == 0 || (sentRate > 0 && sentRate < base) {
 				base = math.Max(sentRate, c.min)
 			}
@@ -278,18 +302,23 @@ func (c *rateControl) Sample(now time.Time, rtt time.Duration, written, writtenA
 			if c.drain > 0 && c.drain*0.9 < r { // never above what the path was seen to drain
 				r = c.drain * 0.9
 			}
-			c.rate = math.Max(c.min, r)
+			// base may be the recent send rate, which can sit below the floor: the floor
+			// still applies, and the limit is never raised.
+			c.rate = c.cut(now, r)
+			if was > 0 {
+				c.rate = math.Min(was, c.rate)
+			}
 		}
 	case qd < target:
 		c.drain = 0
 		sending := c.rate == 0 || sentRate >= 0.7*c.rate
-		if sending {
+		if sending && now.Sub(c.lastDec) >= c.tune.hold {
 			c.Increases++
 			if c.rate > 0 {
 				if c.slowStart {
 					c.rate *= 2
 				} else {
-					c.rate *= 1.12
+					c.rate *= c.tune.up
 				}
 				if c.rate >= c.max {
 					c.rate = 0 // the line never queues: no limit

@@ -99,12 +99,20 @@ type virtualLine struct {
 	credit, backlog   float64
 	jitter            *rand.Rand
 	jitterMax         time.Duration
+	every             time.Duration // probe interval (0: 250 ms)
 	probes, answers   []virtualProbe
 }
 
 type virtualProbe struct {
 	at, due time.Time
 	written uint64
+}
+
+func (v *virtualLine) interval() time.Duration {
+	if v.every > 0 {
+		return v.every
+	}
+	return 250 * time.Millisecond
 }
 
 // run advances d in 1 ms steps and returns the round trips answered meanwhile.
@@ -138,7 +146,7 @@ func (v *virtualLine) run(d time.Duration) (rtts []time.Duration) {
 			v.ctl.Sample(v.now, rtt, uint64(v.written), p.written)
 			rtts = append(rtts, rtt)
 		}
-		if v.now.UnixMilli()%250 == 0 {
+		if v.now.UnixMilli()%v.interval().Milliseconds() == 0 {
 			var oldest time.Duration
 			for _, q := range [][]virtualProbe{v.answers, v.probes} {
 				if len(q) > 0 {
