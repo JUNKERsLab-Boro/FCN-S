@@ -2,7 +2,13 @@
 // F9A7: also records why chunk packets repeat (respawns, deaths, teleports, unloads, repeats per position)
 // and chat round trips (CHAT=1: says a line every 2 s and times its echo).
 import crypto from 'node:crypto';
-const mineflayer = (await import(process.env.MINEFLAYER || '/m/node_modules/mineflayer/index.js')).default;
+const MF = process.env.MINEFLAYER || '/m/node_modules/mineflayer/index.js';
+// F9A8: minecraft-protocol's parser writes into the buffer it reads (top-bit-terminated arrays, e.g.
+// entity_equipment), so parse a copy and hand the untouched bytes to the 'raw' listener
+const { FullPacketParser } = (await import('node:module')).createRequire(MF)('protodef');
+const parse = FullPacketParser.prototype.parsePacketBuffer;
+FullPacketParser.prototype.parsePacketBuffer = function (buf) { const r = parse.call(this, Buffer.from(buf)); r.buffer = buf; return r; };
+const mineflayer = (await import(MF)).default;
 const [host, port, secs, name] = [process.argv[2], Number(process.argv[3]), Number(process.argv[4]), process.argv[5] || 'gbot'];
 const t0 = Date.now(); const now = () => (Date.now() - t0) / 1000;
 const b = mineflayer.createBot({ host, port, username: name, version: '1.21.11', auth: 'offline', disableChatSigning: true, viewDistance: 8, hideErrors: true });
@@ -18,7 +24,7 @@ function repeats(list) { const c = new Map(); for (const [x, z] of list) c.set(x
 b._client.on('raw', (buf, meta) => {
   if (meta.state !== 'play') return;
   (st.seq ||= []).push([crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12), meta.name]);
-  st.names[meta.name] = (st.names[meta.name] || 0) + 1; st.bytes = (st.bytes || 0) + buf.length; if (meta.name === 'map_chunk') { const c = st.chunks + 1; if (c === 100) st.t100 = now(); if (c === 250) st.t250 = now(); }
+  st.names[meta.name] = (st.names[meta.name] || 0) + 1; if (meta.name === 'respawn') (st.epochs ||= [0]).push(0); else if (meta.name === 'map_chunk') (st.epochs ||= [0])[st.epochs.length - 1]++; st.bytes = (st.bytes || 0) + buf.length; if (meta.name === 'map_chunk') { const c = st.chunks + 1; if (c === 100) st.t100 = now(); if (c === 250) st.t250 = now(); }
   if (meta.name === 'map_chunk') { const x = buf.readInt32BE(1), z = buf.readInt32BE(5); const h = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12); (st.list ||= []).push([x, z, h]); st.chunks++; st.lastChunk = now(); }
 });
 b._client.on('keep_alive', () => { const t = now(); kaAt.push(+t.toFixed(3)); if (lastKa !== null) { st.ka.push(t - lastKa); st.kaGapMax = Math.max(st.kaGapMax, t - lastKa); } lastKa = t; });
@@ -28,5 +34,5 @@ b.on('end', (r) => { st.ended = st.ended || 'end:' + r; }); b.on('kicked', (r) =
 setTimeout(async () => { const ka = st.ka.slice().sort((x, y) => x - y);
   if (process.env.SEQ) (await import('node:fs')).writeFileSync(process.env.SEQ, JSON.stringify(st.seq||[]));
   if (process.env.DUMP) (await import('node:fs')).writeFileSync(process.env.DUMP, JSON.stringify(st.list||[]));
-  console.log(JSON.stringify({ name, dug: st.dug ?? null, bytes: st.bytes || 0, t100: st.t100 ?? null, t250: st.t250 ?? null, spawn: st.spawn, chunks: st.chunks, lastChunk: st.lastChunk, orderHash: crypto.createHash('sha256').update(JSON.stringify((st.list||[]).map(c=>c[0]+','+c[1]))).digest('hex').slice(0,12), setHash: crypto.createHash('sha256').update(JSON.stringify((st.list||[]).map(c=>c.join(',')).sort())).digest('hex').slice(0,12), posHash: crypto.createHash('sha256').update(JSON.stringify((st.list||[]).map(c=>c[0]+','+c[1]).sort())).digest('hex').slice(0,12), probes: st.probes, events: ev, ...repeats(st.list||[]), chatN: chat.length, chatLost: sent.size, chat: chat.map(x=>+x.toFixed(3)), kaTimes: kaAt, kaN: ka.length, kaMin: ka[0] ?? null, kaMax: ka[ka.length - 1] ?? null, ended: st.ended, secs: now() }));
+  console.log(JSON.stringify({ name, dug: st.dug ?? null, bytes: st.bytes || 0, t100: st.t100 ?? null, t250: st.t250 ?? null, spawn: st.spawn, chunks: st.chunks, chunksPerLife: st.epochs || [0], lastChunk: st.lastChunk, orderHash: crypto.createHash('sha256').update(JSON.stringify((st.list||[]).map(c=>c[0]+','+c[1]))).digest('hex').slice(0,12), setHash: crypto.createHash('sha256').update(JSON.stringify((st.list||[]).map(c=>c.join(',')).sort())).digest('hex').slice(0,12), posHash: crypto.createHash('sha256').update(JSON.stringify((st.list||[]).map(c=>c[0]+','+c[1]).sort())).digest('hex').slice(0,12), probes: st.probes, events: ev, ...repeats(st.list||[]), chatN: chat.length, chatLost: sent.size, chat: chat.map(x=>+x.toFixed(3)), kaTimes: kaAt, kaN: ka.length, kaMin: ka[0] ?? null, kaMax: ka[ka.length - 1] ?? null, ended: st.ended, secs: now() }));
   process.exit(0); }, secs * 1000);

@@ -79,7 +79,7 @@ async def client(port, outage):
         nonlocal sent
         while got < SIZE: w.write(struct.pack('>d', time.monotonic())); sent += 1; await asyncio.sleep(0.5)
     p = asyncio.create_task(pinger()); h = hashlib.sha256(); got = 0; rtts = []; first = None; gap = 0; last = None; cut = False
-    res = {}; done_at = None; chats = []
+    res = {}; done_at = None; chats = []; restore = None
     try:
         async with asyncio.timeout(LIMIT):
             while got < SIZE or len(rtts) < sent:  # late pongs count too
@@ -95,9 +95,10 @@ async def client(port, outage):
                 if outage and 'outage' in outage and not cut and got > SIZE // 3:
                     cut = True
                     sh('tc qdisc change dev lo parent 1:4 handle 40: netem loss 100%')
-                    asyncio.get_running_loop().call_later(int(outage.split('outage')[1][:-1]), sh, f'tc qdisc change dev lo parent 1:4 handle 40: netem {NET[outage]}')
+                    restore = asyncio.get_running_loop().call_later(int(outage.split('outage')[1][:-1]), sh, f'tc qdisc change dev lo parent 1:4 handle 40: netem {NET[outage]}')
     except Exception as e: res['error'] = type(e).__name__
     p.cancel(); w.close(); rtts.sort()
+    if restore: restore.cancel()  # an early end must not change the next run's netem
     q = lambda f: round(rtts[min(len(rtts) - 1, int(len(rtts) * f))] * 1000, 1) if rtts else None
     res.update(done=got >= SIZE and h.digest() == hashlib.sha256(DATA).digest(), bytes=got, secs=round(done_at or time.monotonic() - t0, 3), pings_sent=sent,
                first_ms=round((first or 0) * 1000, 1), stall_ms=round(gap * 1000), pings=len(rtts), ping_p50=q(.5), ping_p95=q(.95), ping_p99=q(.99), ping_max=q(1),
