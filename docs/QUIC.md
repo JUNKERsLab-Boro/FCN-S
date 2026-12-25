@@ -82,6 +82,19 @@ The cache and `known.fcsk` formats are unchanged.
 Counters in the SIGUSR1 dump: gateway `QuicSessions`, `QuicDials`, `QuicDialErrors`, `QuicOutages`, `TcpFallbacks`,
 `PrioWrites`; origin `QuicConns`, `QuicActive`.
 
+## Known issues
+
+- Shared connection: if it is lost, all players on it reconnect at once. `quic_connections: 0` avoids that and gives up the better
+  behaviour on narrow lines.
+- After an outage of some seconds the session continues only when QUIC's backed-off retransmission timer fires, up to about 3 s after the link is back.
+  TCP behaves the same.
+- Chat and chunks share one ordered stream. On a full line chat waits; only Keep Alives overtake.
+- About 1.4 times the CPU of TCP and up to 107 MiB (gateway) and 155 MiB (origin) with 32 players on a bad line.
+- If the gateway is killed, Paper keeps its players until its own 30 s Keep Alive limit. One who rejoins earlier replaces the old session.
+- If the origin is gone and nothing answers in its place, players hang until their client gives up (30 s).
+- `apernet/quic-go` is a fork without tagged releases, pinned in `go.mod`; security fixes of quic-go have to be followed by hand.
+- `cache.max_bytes` of 32 MiB or less is refused with the default 8 MiB object limit (older versions too).
+
 ## Build
 
 ```
