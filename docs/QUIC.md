@@ -57,8 +57,10 @@ What keeps this safe:
 
 ### Compatibility
 
-`transport: tcp` is the default and the old protocol. The origin always serves TCP; `quic_listen` adds QUIC. So the ends
-can be updated in either order and rolled back alone. Configuration files without the new keys load unchanged.
+`transport: tcp` is the default and the old protocol. The origin always serves TCP; `quic_listen` adds QUIC.
+Against v1.1.0-rc1 (NextGen) the ends can be updated and rolled back in any order. Against v1.0.0-rc1 the **origin must be
+updated first and rolled back last**: the RC1 origin refuses a newer gateway, unless that gateway has `max_version: 2`.
+Tested with the real binaries of both tags in all four combinations. Configuration files without the new keys load unchanged.
 The cache and `known.fcsk` formats are unchanged.
 
 ## Settings
@@ -95,11 +97,11 @@ go test ./...
    WireGuard only* (in Kubernetes: a UDP port on the existing private Service). Restart. Players still use TCP.
 5. **Gateway**: `transport: quic`. Restart. Check `QuicSessions` grows, `TcpFallbacks` stays 0, `corrupt` and `delta_fails` stay 0.
 
-Steps 2 and 3 can be swapped.
+Do not swap steps 2 and 3 when coming from v1.0.0-rc1 (see Compatibility).
 
 ## Rolling back
 
 - To TCP: `transport: tcp` on the gateway and restart it. Nothing on the origin needs to change.
-- To the previous build: put either binary back, in any order. Remove the new keys from that side's configuration first:
+- To the previous build: gateway first, then the origin (with RC1 this order is required). Remove the new keys from that side's configuration first:
   older builds refuse unknown keys.
 - Cache and known set stay valid either way.

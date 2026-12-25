@@ -33,7 +33,7 @@ VARIANTS={
  'mux-ctl':('src',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
  'pool4-ctl':('src',dict(transport='quic',quic_connections=4,control_stream='true'),{}),
  # update order: one end new, the other from RC1 or NextGen
- 'mix-gw-rc1':('rc1/src',{},{}),'mix-or-rc1':('src/rc1',{},{}),'mix-gw-ng':('ng/src',{},{}),'mix-or-ng':('src/ng',{},{}),
+ 'mix-gw-rc1':('rc1/src',{},{}),'mix-or-rc1':('src/rc1',dict(max_version=2),{}),'mix-gw-ng':('ng/src',{},{}),'mix-or-ng':('src/ng',{},{}),
  'fallback':('src/ng',dict(transport='quic'),{}),   # the origin knows no QUIC
  'old-quic-ctl':('old',dict(transport='quic',control_stream='true'),{}),'old-mux-ctl':('old',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
  'old-quic':('old',dict(transport='quic'),{}),   # an earlier build of ours, for before/after
@@ -106,6 +106,7 @@ def check(net,conds):
             def blast(rate,secs):
                 rx=net.popen(False,['python3','-c',UDP,'rx',V,'0','0'],stdout=subprocess.PIPE,text=True); time.sleep(.2)
                 net.popen(True,['python3','-c',UDP,'tx',V,str(rate),str(secs)]).wait(); return [float(x) for x in rx.communicate()[0].split()]
+            blast(.1,.5) # ARP: what waits for the first answer would count as lost
             n,hi,d,ow=blast(k['rate']*.3,4); loss=100*(1-n/hi)
             n2,_,d2,_=blast(k['rate']*1.5,3); rate=n2*1228*8/d2/1e6
             over=net.count()['oversize']-c0['oversize']

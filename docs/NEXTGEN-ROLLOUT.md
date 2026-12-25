@@ -7,7 +7,7 @@ production needs the owner's approval first. Test numbers are in [NEXTGEN.md](NE
 
 | Part | Change | Peer needed |
 |---|---|---|
-| Wire | v3 (version is bound into the handshake MAC). A v3 peer falls back to v2 with an older peer (`MinVersion` 2), so the two ends can be updated in either order. | none |
+| Wire | v3 (version is bound into the handshake MAC). A v3 **origin** serves an RC1 gateway as v2. An RC1 **origin** refuses a v3 gateway unless that gateway has `max_version: 2` (measured in F9A9), so update the origin first. | none |
 | Origin | previous-packet delta (`delta`), per-chunk lineage (`lineage_bytes`), short references, keep-alive priority, probe at play start. Multi-version tables (764..775). | Gateway v3 for the new features |
 | Gateway | L1 slots, W-TinyLFU RAM tier, delta rebuild with libdeflate level 6, optional adaptive pacing (`downlink_auto`, **off by default**). | Origin v3 |
 | On disk | `known.fcsk` and the pack store keep their format (no format change in this branch). | none |
@@ -43,13 +43,13 @@ Triggers: Origin does not start or restarts repeatedly, Gateway cannot connect, 
 1. Gateway: put `fcns-gateway.rc1` back, restart the unit.
 2. Origin: put `fcns-origin.rc1` back, `kubectl -n fcns-prod rollout restart deploy/fcns-origin`.
 3. `known.fcsk.pre-nextgen` is normally not needed: entries are content-addressed and a missing entry costs a WANT and a full resend, never different bytes.
-4. Either end can be rolled back alone (v3 to v2 fallback).
+4. The gateway can be rolled back alone. Before the origin goes back to RC1, roll back the gateway too or set `max_version: 2` on it: RC1 refuses v3.
 
 Switches that do not need a rollout: `delta: false` (Origin) and removing `downlink_auto_listen` / `downlink_auto` (Gateway) are config changes plus a restart of that one process.
 
 ## Compatibility with the old version
 
-- Wire v3 negotiates down to v2 per connection; old Gateway with new Origin and new Gateway with old Origin both run as v2 (the relay tests pin each end to v2 or v3). Update order is free, rollback of one end alone is safe.
+- Old Gateway with new Origin runs as v2. New Gateway with an RC1 Origin **fails** ("peer speaks version 3, this is 2") unless the Gateway has `max_version: 2`: the check that refuses it is in the RC1 binary. (An earlier version of this document said the order was free; the relay tests only pinned new builds to v2. Corrected in F9A9 after a run with the real RC1 binaries.) So: Origin first, and roll the Gateway back before the Origin.
 - `known.fcsk` and the pack store keep their format. Config files: new keys are optional (`downlink_auto_listen`, `delta`, `lineage_bytes`), old files load unchanged.
 - The Java client sees the same bytes as before apart from the probe Pings that exist only when pacing is on.
 
