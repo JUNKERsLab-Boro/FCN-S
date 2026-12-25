@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -19,87 +18,63 @@ import (
 	"fcns/internal/wire"
 )
 
-// asyncWriter queues up to max bytes and writes them from its own goroutine.
-type asyncWriter struct {
-	w    io.Writer
-	max  int
+// readAheadMax bounds what the origin reads ahead of the tunnel for a session with a control stream.
+const readAheadMax = 8 << 20
+
+// frameQueue hands server frames from the goroutine that reads them to the one that
+// encodes them. Frames wait here unencoded: whether a chunk goes out as a reference, a delta
+// or in full is decided when the tunnel has room for it, with what the gateway has by then.
+type frameQueue struct {
 	mu   sync.Mutex
 	cond *sync.Cond
-	q    [][]byte
+	q    []srvItem
 	n    int
-	err  error
+	err  error // set after the last item
 	done bool
-	end  chan struct{}
 }
 
-func newAsyncWriter(w io.Writer, max int) *asyncWriter {
-	a := &asyncWriter{w: w, max: max, end: make(chan struct{})}
-	a.cond = sync.NewCond(&a.mu)
-	go a.run()
-	return a
+func newFrameQueue() *frameQueue {
+	q := &frameQueue{}
+	q.cond = sync.NewCond(&q.mu)
+	return q
 }
 
-func (a *asyncWriter) Write(p []byte) (int, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for a.n >= a.max && a.err == nil && !a.done {
-		a.cond.Wait()
+// put blocks while the queue is full; it reports whether the consumer is still there.
+func (q *frameQueue) put(it srvItem, err error) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for q.n >= readAheadMax && !q.done {
+		q.cond.Wait()
 	}
-	if a.err != nil {
-		return 0, a.err
-	}
-	if a.done {
-		return 0, net.ErrClosed
-	}
-	a.q = append(a.q, append([]byte(nil), p...))
-	a.n += len(p)
-	a.cond.Broadcast()
-	return len(p), nil
+	q.q = append(q.q, it)
+	q.n += len(it.frame)
+	q.err = err
+	q.cond.Broadcast()
+	return !q.done
 }
 
-func (a *asyncWriter) run() {
-	defer close(a.end)
-	for {
-		a.mu.Lock()
-		for len(a.q) == 0 && !a.done {
-			a.cond.Wait()
-		}
-		if len(a.q) == 0 {
-			a.mu.Unlock()
-			return
-		}
-		b := a.q[0]
-		a.q = a.q[1:]
-		a.mu.Unlock()
-		_, err := a.w.Write(b)
-		a.mu.Lock()
-		a.n -= len(b)
-		if err != nil {
-			a.err, a.q = err, nil
-		}
-		a.cond.Broadcast()
-		a.mu.Unlock()
-		if err != nil {
-			return
-		}
+func (q *frameQueue) next() (srvItem, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.q) == 0 {
+		q.cond.Wait()
 	}
+	it := q.q[0]
+	q.q[0] = srvItem{}
+	q.q = q.q[1:]
+	q.n -= len(it.frame)
+	q.cond.Broadcast()
+	if len(q.q) == 0 {
+		return it, q.err
+	}
+	return it, nil
 }
 
-// Close stops the writer; what is still queued goes out unless the connection is closed.
-func (a *asyncWriter) Close() error {
-	a.mu.Lock()
-	a.done = true
-	a.cond.Broadcast()
-	a.mu.Unlock()
-	select {
-	case <-a.end:
-	case <-time.After(5 * time.Second):
-	}
-	return nil
-}
+func (q *frameQueue) more() bool { q.mu.Lock(); defer q.mu.Unlock(); return len(q.q) > 0 }
+func (q *frameQueue) stop()      { q.mu.Lock(); q.done = true; q.mu.Unlock(); q.cond.Broadcast() }
 
 // originPrio is the origin's state for one tunnel's priority connection.
-// off, barrier, sent and synced belong to the server->tunnel goroutine.
+// off, barrier, sent and synced belong to the goroutine that reads the server.
 type originPrio struct {
 	mu           sync.Mutex
 	w            *wire.Writer // nil until the gateway has connected
@@ -130,12 +105,14 @@ func (p *originPrio) send(eligible bool, frame []byte) (bool, error) {
 	return true, w.Send(wire.TPrio, binary.BigEndian.AppendUint64(nil, p.barrier), frame)
 }
 
-func (p *originPrio) sync(w *wire.Writer) error {
+// sync returns how many priority frames must land before what follows on the tunnel
+// (for TPrioEnd), 0 if a previous one covers them all.
+func (p *originPrio) sync() uint64 {
 	if !p.open() {
-		return nil
+		return 0
 	}
 	p.synced = p.sent
-	return w.Send(wire.TPrioEnd, binary.BigEndian.AppendUint64(nil, p.sent))
+	return p.sent
 }
 
 type prioJoin struct {

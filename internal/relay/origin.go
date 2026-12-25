@@ -285,15 +285,9 @@ func (o *Origin) handle(tc net.Conn) {
 		return
 	}
 	o.Known.Epoch(epoch)
-	var out io.Writer = tc
 	cw, control := tc.(transport.ControlWanter)
 	control = control && o.ControlListener != nil && cw.WantsControl()
-	if control { // queue bulk so that reading the server never waits for the tunnel
-		aw := newAsyncWriter(tc, 16<<20)
-		defer aw.Close()
-		out = aw
-	}
-	w := wire.NewWriter(countWriter{out, &o.Stats.WireOut}, keys.Send)
+	w := wire.NewWriter(countWriter{tc, &o.Stats.WireOut}, keys.Send)
 	w.Count = &o.Stats.Wire
 	r := wire.NewReader(tc, keys.Recv)
 	srv, err := net.DialTimeout("tcp", o.Target, 5*time.Second)
@@ -479,78 +473,59 @@ func (o *Origin) handle(tc net.Conn) {
 		rawOnly = append(rawOnly, b...)
 	}
 	var err2 error
-	offCounted := tr.Off() // start-off streams are already counted
-	for err2 == nil {
-		if tr.Off() {
-			if err := flush(); err != nil {
-				err2 = err
-				break
-			}
-			if err := prio.sync(w); err != nil {
-				err2 = err
-				break
-			}
-			if !offCounted {
-				offCounted = true
-				o.Stats.MidOffs.Add(1)
-				o.Stats.CountReason("mid:" + tr.Reason)
-			}
-			if err := flush(); err != nil {
-				err2 = err
-				break
-			}
-			buf := make([]byte, 32<<10)
-			n, err := br.Read(buf)
-			if n > 0 {
-				o.Stats.RawBytes.Add(uint64(n))
-				o.Stats.RawOffBytes.Add(uint64(n))
-				if err := w.Send(wire.TRaw, buf[:n]); err != nil {
-					err2 = err
-					break
+	// a server frame at a time; with a control stream, reading runs ahead of the tunnel
+	// so that a Keep Alive behind bulk is seen (and sent) at once
+	sr := &srvReader{o: o, br: br, tr: tr, prio: prio, offCounted: tr.Off()} // start-off streams are already counted
+	next, more := sr.next, func() bool { return br.Buffered() > 0 }
+	if control {
+		q := newFrameQueue()
+		defer q.stop()
+		next, more = q.next, q.more
+		go func() {
+			for {
+				it, err := sr.next()
+				it.pkt = nil // the tracker reuses it
+				if !q.put(it, err) || err != nil {
+					return
 				}
 			}
-			if err != nil {
+		}()
+	}
+	for err2 == nil {
+		it, err := next()
+		t0 := time.Now()
+		if it.sync > 0 { // the priority frames must land before this one
+			if err2 = flush(); err2 == nil {
+				err2 = w.Send(wire.TPrioEnd, binary.BigEndian.AppendUint64(nil, it.sync))
+			}
+			if err2 != nil {
+				continue
+			}
+		}
+		if it.raw {
+			if err2 = flush(); err2 != nil {
+				continue
+			}
+			if len(it.frame) > 0 {
+				o.Stats.RawBytes.Add(uint64(len(it.frame)))
+				o.Stats.RawOffBytes.Add(uint64(len(it.frame)))
+				err2 = w.Send(wire.TRaw, it.frame)
+			}
+			if err2 == nil {
 				err2 = err
 			}
 			continue
 		}
-		frame, err := readFrameKeep(br, tr)
-		t0 := time.Now()
+		frame := it.frame
 		if err != nil {
 			addRaw(frame) // bytes read before the stream ended
 			err2 = err
 			break
 		}
-		if frame == nil { // tracker turned off before consuming anything
-			continue
-		}
 		isRef := false
-		cacheable := tr.Frame(frame)
-		if !tr.InPlay() && prio.open() { // the priority frames must land before this one
-			if err := flush(); err != nil {
-				err2 = err
-				continue
-			}
-			if err2 = prio.sync(w); err2 != nil {
-				continue
-			}
-		}
-		if sent, err := prio.send(tr.InPlay() && tr.IsKeepAlive(), frame); sent || err != nil {
-			o.Stats.PrioFrames.Add(1)
-			err2 = err
-			if err2 == nil && br.Buffered() == 0 {
-				err2 = flush()
-			}
-			continue
-		}
-		prio.off += uint64(len(frame))
-		if tr.EnteredPlay() {
-			prio.barrier = prio.off
-		}
-		if cacheable && len(frame) >= o.MinChunk {
+		if it.cacheable && len(frame) >= o.MinChunk {
 			key := sha256.Sum256(frame)
-			px, pz, hasPos := tr.ChunkPos()
-			cpos := chunkPos{px, pz}
+			cpos, hasPos := it.pos, it.hasPos
 			known := o.Known.Has(key)
 			pmu.Lock()
 			useRef := known && held+len(frame) <= o.HoldMax
@@ -569,7 +544,7 @@ func (o *Origin) handle(tc net.Conn) {
 			var dmode byte
 			if !useRef && ver >= 3 && hasPos && o.Lineage != nil {
 				if bk, bf, ok := o.Lineage.Get(cpos); ok && bk != key && o.Known.Has(bk) {
-					d, mode := o.encodeChunkDelta(bf, frame, tr.Packet())
+					d, mode := o.encodeChunkDelta(bf, frame, it.pkt)
 					if len(d)+wire.Overhead+74 <= len(frame)*o.DeltaMaxPercent/100 {
 						pmu.Lock()
 						if held+len(frame) <= o.HoldMax {
@@ -637,12 +612,12 @@ func (o *Origin) handle(tc net.Conn) {
 				continue
 			}
 		} else {
-			if tr.Frame2IsChunk() {
+			if it.isChunk {
 				o.Stats.RawSmallChunk.Add(uint64(len(frame)))
 			} else {
 				o.Stats.RawNonChunk.Add(uint64(len(frame)))
 			}
-			if ver >= 3 && tr.IsKeepAlive() {
+			if ver >= 3 && it.keepAlive {
 				o.Stats.PrioFrames.Add(1)
 				start()
 				o.Stats.RawBytes.Add(uint64(len(frame)))
@@ -652,16 +627,14 @@ func (o *Origin) handle(tc net.Conn) {
 				addRaw(frame)
 			}
 		}
-		if ver >= 3 && tr.EnteredPlay() { // the gateway may now measure the player's line
-			if ping, pong, th, ok := tr.Probe(); ok {
-				if err := flush(); err != nil {
-					err2 = err
-					continue
-				}
-				if err := w.Send(wire.TProbe, wire.ProbePayload(ping, pong, th)); err != nil {
-					err2 = err
-					continue
-				}
+		if ver >= 3 && it.probe != nil { // the gateway may now measure the player's line
+			if err := flush(); err != nil {
+				err2 = err
+				continue
+			}
+			if err := w.Send(wire.TProbe, it.probe); err != nil {
+				err2 = err
+				continue
 			}
 		}
 		o.Stats.Proc.Observe(time.Since(t0))
@@ -672,17 +645,12 @@ func (o *Origin) handle(tc net.Conn) {
 		}
 		// send at least every 64 KiB of referenced data, so the gateway can
 		// start writing to the player while the server is still sending
-		if len(batch) >= 32<<10 || batchRefBytes >= 64<<10 || br.Buffered() == 0 {
+		if len(batch) >= 32<<10 || batchRefBytes >= 64<<10 || !more() {
 			err2 = flush()
 		}
 	}
 	if err := flush(); err != nil && err2 == io.EOF {
 		err2 = err
-	}
-	if errors.Is(err2, io.EOF) {
-		if err := prio.sync(w); err != nil {
-			err2 = err
-		}
 	}
 	if errors.Is(err2, io.EOF) {
 		// the server closed: tell the gateway, keep answering its WANTs
@@ -697,6 +665,77 @@ func (o *Origin) handle(tc net.Conn) {
 	<-upDone
 	if failErr != nil && !isClosedErr(failErr) {
 		o.Logger.Debug("tunnel ended", "err", failErr)
+	}
+}
+
+// srvItem is one frame from the server with what the tracker found out about it, or
+// (raw) bytes of a stream that is not tracked (any more).
+type srvItem struct {
+	frame     []byte
+	raw       bool
+	sync      uint64 // see originPrio.sync
+	cacheable bool
+	isChunk   bool
+	keepAlive bool
+	probe     []byte // TProbe payload, if the play state began with this frame
+	hasPos    bool
+	pos       chunkPos
+	pkt       []byte // the uncompressed packet, valid until the next frame is read; may be nil
+}
+
+// srvReader reads the server's stream; Keep Alives that can use the control stream leave
+// on it from here.
+type srvReader struct {
+	o          *Origin
+	br         *bufio.Reader
+	tr         *mc.Tracker
+	prio       *originPrio
+	offCounted bool
+}
+
+// next returns the next frame; with an error, the bytes read before it.
+func (r *srvReader) next() (srvItem, error) {
+	o, tr := r.o, r.tr
+	for {
+		if tr.Off() {
+			if !r.offCounted {
+				r.offCounted = true
+				o.Stats.MidOffs.Add(1)
+				o.Stats.CountReason("mid:" + tr.Reason)
+			}
+			buf := make([]byte, 32<<10)
+			n, err := r.br.Read(buf)
+			return srvItem{frame: buf[:n], raw: true, sync: r.prio.sync()}, err
+		}
+		frame, err := readFrameKeep(r.br, tr)
+		if err != nil {
+			return srvItem{frame: frame, sync: r.prio.sync()}, err
+		}
+		if frame == nil { // tracker turned off before consuming anything
+			continue
+		}
+		it := srvItem{frame: frame, cacheable: tr.Frame(frame), isChunk: tr.Frame2IsChunk(), keepAlive: tr.IsKeepAlive()}
+		if sent, err := r.prio.send(tr.InPlay() && it.keepAlive, frame); err != nil {
+			return srvItem{}, err
+		} else if sent {
+			o.Stats.PrioFrames.Add(1)
+			continue
+		}
+		if !tr.InPlay() {
+			it.sync = r.prio.sync()
+		}
+		r.prio.off += uint64(len(frame))
+		if tr.EnteredPlay() {
+			r.prio.barrier = r.prio.off
+			if ping, pong, th, ok := tr.Probe(); ok {
+				it.probe = wire.ProbePayload(ping, pong, th)
+			}
+		}
+		if it.cacheable {
+			x, z, ok := tr.ChunkPos()
+			it.pos, it.hasPos, it.pkt = chunkPos{x, z}, ok, tr.Packet()
+		}
+		return it, nil
 	}
 }
 
