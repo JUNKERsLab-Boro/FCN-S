@@ -83,10 +83,10 @@ type Gateway struct {
 	// quic_listen (default: origin_addr, that is the same port number over UDP).
 	Transport string `yaml:"transport"`
 	QuicAddr  string `yaml:"quic_addr"`
-	// QuicConnections: 0 (default) one QUIC connection per player; n: all players share n.
-	QuicConnections int `yaml:"quic_connections"`
-	// ControlStream sends Keep Alives on their own prioritized stream (quic only).
-	ControlStream bool `yaml:"control_stream"`
+	// QuicConnections: n: all players share n QUIC connections (default 1); 0: one per player.
+	QuicConnections *int `yaml:"quic_connections"`
+	// ControlStream sends Keep Alives on their own prioritized stream (quic only; default true).
+	ControlStream *bool `yaml:"control_stream"`
 	// Congestion for what the gateway sends: bbr (default) or reno (quic only).
 	Congestion string `yaml:"congestion"`
 	// TCPFallback (default true): new sessions use TCP to origin_addr while QUIC fails;
@@ -191,11 +191,21 @@ func Load(path string) (*File, error) {
 		if g.Transport != "" && g.Transport != "tcp" && g.Transport != "quic" {
 			return nil, fmt.Errorf("%s: gateway.transport must be tcp or quic", path)
 		}
-		if g.QuicConnections < 0 {
+		if g.QuicConnections != nil && *g.QuicConnections < 0 {
 			return nil, fmt.Errorf("%s: gateway.quic_connections must not be negative", path)
 		}
-		if g.Transport != "quic" && (g.ControlStream || g.QuicConnections > 0) {
+		if g.Transport != "quic" && (g.ControlStream != nil || g.QuicConnections != nil) {
 			return nil, fmt.Errorf("%s: control_stream and quic_connections need transport: quic", path)
+		}
+		if g.Transport == "quic" { // measured best, docs/experiments/F9A9.md
+			if g.QuicConnections == nil {
+				g.QuicConnections = new(int)
+				*g.QuicConnections = 1
+			}
+			if g.ControlStream == nil {
+				g.ControlStream = new(bool)
+				*g.ControlStream = true
+			}
 		}
 	}
 	if o := f.Origin; o != nil && (o.Listen == "" || o.TargetAddr == "") {

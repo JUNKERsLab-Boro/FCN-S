@@ -41,7 +41,7 @@ Raw data `benchmarks/a2f/original-fb76835.txt` (3 runs, k3s pod, QEMU CPU **with
 12 allocations per message; RSS about 3-4 MB; 3 threads scale to about 2.6x at 1 KiB. Key packet 124 B, dummy packet 36 B (nothing emits dummies by itself).
 
 ## Phase 3: integration
-FCN-S reaches the tunnel in two places only (`Origin.Serve(net.Listener)` and the Gateway's `DialTimeout`). Chosen: a Rust sidecar (`experiments/a2f-fcn`), so **no Go code changes** and the default TCP path is untouched. FFI would save the loopback copy but couples two runtimes; a Go port would be a new implementation of an unreviewed design.
+FCN-S reaches the tunnel in two places only (`Origin.Serve(net.Listener)` and the Gateway's `DialTimeout`). Chosen: a Rust sidecar (`experiments/a2f-fcn`, removed in F9A9; last in commit 418d7d8), so **no Go code changes** and the default TCP path is untouched. FFI would save the loopback copy but couples two runtimes; a Go port would be a new implementation of an unreviewed design.
 
 ```
 Gateway -> a2f-fcn client ==(tcp | quic | kcp)== a2f-fcn server -> Origin

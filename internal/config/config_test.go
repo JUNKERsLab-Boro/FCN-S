@@ -81,6 +81,12 @@ func TestTransportKeys(t *testing.T) {
 			t.Errorf("%q: %v", ok, err)
 		}
 	}
+	if f, err := load("  transport: quic\n"); err != nil || *f.Gateway.QuicConnections != 1 || !*f.Gateway.ControlStream {
+		t.Errorf("quic defaults: %v", err)
+	}
+	if f, err := load("  transport: quic\n  quic_connections: 0\n  control_stream: false\n"); err != nil || *f.Gateway.QuicConnections != 0 || *f.Gateway.ControlStream {
+		t.Errorf("explicit zero values were overridden: %v", err)
+	}
 	for _, bad := range []string{"  transport: udp\n", "  control_stream: true\n", "  quic_connections: 1\n", "  transport: quic\n  quic_connections: -1\n", "  transport: quic\n  congestion: cubic\n"} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("%q accepted", bad)

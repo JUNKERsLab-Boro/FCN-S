@@ -35,10 +35,10 @@ run() {
   case $v in
     raw) b= back=$HOME_IP:31816;;
     rc1) b=rc1;; ng-tcp) b=ng;; tcp) ;;
-    quic*) gy="  transport: quic\n  quic_addr: \"$HOME_IP:31811\"\n";;
+    quic*) gy="  transport: quic\n  quic_connections: 0\n  quic_addr: \"$HOME_IP:31811\"\n";;
     mux*) gy="  transport: quic\n  quic_connections: 1\n  quic_addr: \"$HOME_IP:31811\"\n";;
   esac
-  case $v in *-ctl) gy="$gy  control_stream: true\n";; esac
+  case $v in *-ctl) gy="$gy  control_stream: true\n";; quic|mux) gy="$gy  control_stream: false\n";; esac
   [ "$b" = src ] && oy='  quic_listen: "0.0.0.0:17810"\n'
   [ "$c" = normal ] && lives=2
   podkill; vpskill

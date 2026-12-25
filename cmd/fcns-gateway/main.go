@@ -74,7 +74,7 @@ func run(path string) error {
 	var qc *transport.Client
 	if gc.Transport == "quic" {
 		co := transport.ClientOptions{Options: transport.Options{PSK: key, Congestion: gc.Congestion, Idle: gc.IdleTimeout, MaxStreams: gc.MaxConns, Logger: logger},
-			Addr: gc.QuicAddr, Conns: gc.QuicConnections, Control: gc.ControlStream, Timeout: gc.QuicTimeout}
+			Addr: gc.QuicAddr, Conns: *gc.QuicConnections, Control: *gc.ControlStream, Timeout: gc.QuicTimeout}
 		if co.Addr == "" {
 			co.Addr = gc.OriginAddr
 		}

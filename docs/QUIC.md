@@ -8,8 +8,8 @@ Measurements: [experiments/F9A9.md](experiments/F9A9.md).
 ```
 player - proxy (Velocity/Gate) - fcns-gateway === tunnel over WireGuard === fcns-origin - Paper
                                       |  TCP:  one connection per player             |
-                                      |  QUIC: streams on one connection per player, |
-                                      |        or on n shared connections            |
+                                      |  QUIC: streams on one shared connection,     |
+                                      |        or on one connection per player       |
 ```
 
 - `internal/transport` carries sessions. Both ends see `net.Conn` / `net.Listener`; the relay code and the
@@ -21,7 +21,7 @@ player - proxy (Velocity/Gate) - fcns-gateway === tunnel over WireGuard === fcns
 
 ### Control stream
 
-With `control_stream: true` play-state Keep Alives leave the session's stream and use a second stream with a higher
+With `control_stream: true` (default) play-state Keep Alives leave the session's stream and use a second stream with a higher
 priority. Nothing else does: chat, entities and chunks depend on each other's order and stay on the session stream.
 What keeps this safe:
 
@@ -69,8 +69,8 @@ The cache and `known.fcsk` formats are unchanged.
 |---|---|---|---|
 | gateway | `transport` | `tcp` | `tcp` or `quic` |
 | gateway | `quic_addr` | `origin_addr` | the origin's `quic_listen` |
-| gateway | `quic_connections` | 0 | 0: one per player; n: all players share n |
-| gateway | `control_stream` | false | Keep Alives on their own stream |
+| gateway | `quic_connections` | 1 | n: all players share n; 0: one per player |
+| gateway | `control_stream` | true | Keep Alives on their own stream |
 | gateway | `tcp_fallback` | true | TCP while QUIC does not get through |
 | gateway | `quic_timeout` | 3s | how long a session tries QUIC first |
 | origin | `quic_listen` | empty (off) | UDP address |

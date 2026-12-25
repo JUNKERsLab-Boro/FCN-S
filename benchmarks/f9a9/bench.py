@@ -23,22 +23,26 @@ CONDS={
  'soak':dict(rate=50,rtt=30,loss=.3,steps=[(t+d,x) for t in range(600,86400,600) for d,x in((0,dict(loss=100)),(3,dict()))]), # 3 s without link every 10 min
  'fat':dict(rate=1000,rtt=4,loss=0),
  'fatloss':dict(rate=1000,rtt=30,loss=1),
+ # faults: kill -9 at 10 s, started again 1 s later; players rejoin on their own (-retry), 'lost' counts the disconnects
+ 'gwkill':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(act='gw'))]),'orkill':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(act='or'))]),
+ 'corrupt':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(act='corrupt'))]), # gwkill plus damaged bytes in every 64 KiB of the cache files
  'bwdrop':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(rate=3)),(20,dict())]),
 }
 VARIANTS={
  'raw':None,'rc1':('rc1',{},{}),'ng-tcp':('ng',{},{}),'tcp':('src',{},{}),
- 'quic':('src',dict(transport='quic'),{}),
- 'quic-ctl':('src',dict(transport='quic',control_stream='true'),{}),
- 'mux':('src',dict(transport='quic',quic_connections=1),{}),
+ 'quic':('src',dict(transport='quic',quic_connections=0,control_stream='false'),{}),
+ 'quic-ctl':('src',dict(transport='quic',quic_connections=0,control_stream='true'),{}),
+ 'mux':('src',dict(transport='quic',quic_connections=1,control_stream='false'),{}),
  'mux-ctl':('src',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
  'pool4-ctl':('src',dict(transport='quic',quic_connections=4,control_stream='true'),{}),
  # update order: one end new, the other from RC1 or NextGen
  'mix-gw-rc1':('rc1/src',{},{}),'mix-or-rc1':('src/rc1',dict(max_version=2),{}),'mix-gw-ng':('ng/src',{},{}),'mix-or-ng':('src/ng',{},{}),
- 'fallback':('src/ng',dict(transport='quic'),{}),   # the origin knows no QUIC
- 'old-quic-ctl':('old',dict(transport='quic',control_stream='true'),{}),'old-mux-ctl':('old',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
- 'old-quic':('old',dict(transport='quic'),{}),   # an earlier build of ours, for before/after
- 'quic-reno':('src',dict(transport='quic',congestion='reno'),dict(congestion='reno')),
- 'mux-reno':('src',dict(transport='quic',quic_connections=1,congestion='reno'),dict(congestion='reno')),
+ 'default':('src',dict(transport='quic'),{}),   # what transport: quic alone gives
+ 'fallback':('src/ng',dict(transport='quic',quic_connections=0,control_stream='false'),{}),   # the origin knows no QUIC
+ 'old-quic-ctl':('old',dict(transport='quic',quic_connections=0,control_stream='true'),{}),'old-mux-ctl':('old',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
+ 'old-quic':('old',dict(transport='quic',quic_connections=0,control_stream='false'),{}),   # an earlier build of ours, for before/after
+ 'quic-reno':('src',dict(transport='quic',quic_connections=0,control_stream='false',congestion='reno'),dict(congestion='reno')),
+ 'mux-reno':('src',dict(transport='quic',quic_connections=1,control_stream='false',congestion='reno'),dict(congestion='reno')),
 }
 def sh(c,ok=False,ns=None):
     p=subprocess.run(['nsenter','-t',str(ns),'-n','sh','-c',c] if ns else ['sh','-c',c],capture_output=True,text=True)
@@ -152,7 +156,7 @@ def run(net,variant,cond,n,rep,a):
             og=start(True,'origin',[f'{BIN}/{bo}/fcns-origin','-c',f'{WORK}/o.yaml']); wait_port(net,True,H,17710)
             gw=start(False,'gateway',[f'{BIN}/{b}/fcns-gateway','-c',f'{WORK}/g.yaml']); wait_port(net,False,V,25587); target=f'{V}:25587'
         net.shape(**c); time.sleep(.2); c0=net.count(); t0=throttled(); cpu0=[proc(p.pid) if p else None for p in(gw,og)]
-        pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','players','-connect',target,'-players',str(n),'-secs',str(a.secs),'-lives',str(a.lives),'-stagger','50ms','-hogs',str(a.hogs)]+(['-series',f'{a.o}.series'] if a.series else []),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
+        pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','players','-connect',target,'-players',str(n),'-secs',str(a.secs),'-lives',str(a.lives),'-stagger','50ms','-hogs',str(a.hogs)]+(['-series',f'{a.o}.series'] if a.series else [])+(['-retry'] if any('act' in x[1] for x in c.get('steps',[])) else []),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
         if a.bulk:
             pl.kill(); pl.wait(); t=time.time()
             pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','client','-connect',target,'-areas',str(n),'-sessions',str(n),'-parallel',str(n),'-chunks',str(a.bulk)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
@@ -172,7 +176,18 @@ def run(net,variant,cond,n,rep,a):
         if a.series: threading.Thread(target=sample,daemon=True).start()
         for at,st in c.get('steps',[]):
             if at>a.secs-1: break
-            time.sleep(max(0,s0+at-time.time())); net.shape(**{**c,**st})
+            time.sleep(max(0,s0+at-time.time()))
+            if 'act' not in st: net.shape(**{**c,**st}); continue
+            if not gw: continue
+            p=og if st['act']=='or' else gw; p.kill(); p.wait(); time.sleep(1)
+            if st['act']=='corrupt':
+                for d,_,fs in os.walk(f'{WORK}/cache'):
+                    for x in fs:
+                        if (z:=os.path.getsize(f'{d}/{x}'))>65536:
+                            with open(f'{d}/{x}','r+b') as f:
+                                for o in range(40000,z-16,65536): f.seek(o); b=f.read(16); f.seek(o); f.write(bytes(y^255 for y in b)); res['damaged']=res.get('damaged',0)+1
+            if st['act']=='or': og=start(True,'origin',[f'{BIN}/{bo}/fcns-origin','-c',f'{WORK}/o.yaml']); cpu0[1]=(0,)
+            else: gw=start(False,'gateway',[f'{BIN}/{b}/fcns-gateway','-c',f'{WORK}/g.yaml']); cpu0[0]=(0,)
         time.sleep(max(0,s0+a.secs-.4-time.time()))
         for name,p in(('gw',gw),('or',og)):
             if p:
@@ -184,7 +199,7 @@ def run(net,variant,cond,n,rep,a):
         res.update({x:c1[x]-c0[x] for x in c1}); res['throttled_s']=round(throttled()-t0,2) if t0 is not None else None
         for name in('gateway','origin'):
             if gw:
-                d=dump(f'{WORK}/{name}.log'); res[name]={x:d[x] for x in('RefHits','RefMisses','Datas','Deltas','DeltaFails','Wants','PrioWrites','QuicSessions','TcpFallbacks','QuicOutages','Errors','Goroutines','ProcP99us') if x in d}
+                d=dump(f'{WORK}/{name}.log'); res[name]={x:d[x] for x in('RefHits','RefMisses','Datas','Deltas','DeltaFails','Wants','PrioWrites','QuicSessions','TcpFallbacks','QuicOutages','Errors','Goroutines','ProcP99us','Corrupt') if x in d}
         return res
     finally:
         for p in reversed(ps): p.kill()   # everything has been read; do not wait for grace periods
@@ -192,7 +207,7 @@ def run(net,variant,cond,n,rep,a):
             try: p.wait(12)
             except subprocess.TimeoutExpired: p.kill()
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('-o',default='out.jsonl'); p.add_argument('--variants',default='raw,rc1,ng-tcp,quic,quic-ctl,mux'); p.add_argument('--conds',default=','.join(c for c in CONDS if c[:3] not in('fat','soa')))
+    p=argparse.ArgumentParser(); p.add_argument('-o',default='out.jsonl'); p.add_argument('--variants',default='raw,rc1,ng-tcp,quic,quic-ctl,mux'); p.add_argument('--conds',default=','.join(c for c in CONDS if c[:3] not in('fat','soa','gwk','ork','cor')))
     p.add_argument('--players',default='1,2,4,8,16,32'); p.add_argument('--reps',type=int,default=1); p.add_argument('--rep0',type=int,default=0); p.add_argument('--secs',type=float,default=25); p.add_argument('--lives',type=int,default=1)
     p.add_argument('--link',default='veth'); p.add_argument('--check',action='store_true'); p.add_argument('--world',default=''); p.add_argument('--bulk',type=int,default=0,help='chunks per session: pure throughput of cold joins instead of live players'); p.add_argument('--hogs',type=int,default=0); p.add_argument('--cache',default='256MiB'); p.add_argument('--gso',action='store_true'); p.add_argument('--series',action='store_true')
     a=p.parse_args()
