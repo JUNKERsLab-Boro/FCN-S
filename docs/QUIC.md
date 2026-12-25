@@ -1,0 +1,104 @@
+# FCN-S over QUIC
+
+Status: release candidate on the experiment branch. Not adopted, not in production.
+Measurements: [experiments/F9A9.md](experiments/F9A9.md).
+
+## Architecture
+
+```
+player - proxy (Velocity/Gate) - fcns-gateway === tunnel over WireGuard === fcns-origin - Paper
+                                      |  TCP:  one connection per player             |
+                                      |  QUIC: streams on one connection per player, |
+                                      |        or on n shared connections            |
+```
+
+- `internal/transport` carries sessions. Both ends see `net.Conn` / `net.Listener`; the relay code and the
+  tunnel protocol (`internal/wire`: handshake, versions, DATA/REF/DELTA/WANT/STORED/ACK) are the same on TCP and QUIC.
+- A session is one bidirectional stream. Its first byte says what it is (session, session that wants a control
+  stream, control stream). Everything that must stay in order is on that one stream.
+- `internal/bbr` is Hysteria 2's BBR controller (MIT, copied, see its `LICENSE`), on `apernet/quic-go`, a fork
+  of quic-go that lets a program replace the congestion controller. Upstream quic-go has no BBR.
+
+### Control stream
+
+With `control_stream: true` play-state Keep Alives leave the session's stream and use a second stream with a higher
+priority. Nothing else does: chat, entities and chunks depend on each other's order and stay on the session stream.
+What keeps this safe:
+
+- The origin names the session with a random 16-byte token on the session stream; the control stream shows it once.
+- Each Keep Alive carries the stream offset at which the play state began; the gateway holds it until then.
+- Before a frame that leaves the play state the origin sends how many Keep Alives must have arrived; the gateway waits.
+- Keep Alives use one path for the whole session (never switching back), so their own order holds.
+- If the control stream breaks, the session ends rather than continuing with a Keep Alive missing.
+- The origin reads ahead of the tunnel (at most 8 MiB per session) to find Keep Alives behind bulk. Chunks wait there
+  *unencoded*; reference, delta or full is decided when the tunnel has room.
+
+### Security
+
+- TLS 1.3 inside QUIC. Each side's Ed25519 key is derived from the existing pre-shared key (HKDF-SHA256, one label per
+  side) and each side accepts exactly the other's key. No certificates to install, no CA, no session tickets, no 0-RTT.
+- The tunnel handshake (HMAC over nonces, version, cache epoch) runs unchanged inside each stream.
+- On QUIC the per-message MAC is left out: TLS authenticates the same bytes with the same trust root. On TCP it stays.
+- The pre-shared key must be random (for example `openssl rand -hex 32`): whoever can reach the UDP port sees the
+  origin's public key and could test guesses against it.
+- Bind `quic_listen` to the WireGuard address. No public port is needed.
+
+### Fallback and failure
+
+- A new session tries QUIC for `quic_timeout` (3 s). If QUIC does not get through it uses TCP, and so do all later
+  sessions without waiting, while a background check (1 s, doubling to 30 s) looks for QUIC to come back.
+  A session the origin *refuses* (wrong key, connection limit) is not retried over TCP.
+- Running sessions never move between transports. If their connection dies the player is disconnected and rejoins.
+- One connection per player: a lost connection ends one session. Shared: it ends all sessions on it.
+- A peer that vanishes is noticed after `idle_timeout` (90 s: F9A8 showed shorter values lose sessions in a 35 to 60 s
+  outage). A process that stops tells its peers at once.
+- A player who does not read fills only their own 1 MiB stream window.
+
+### Compatibility
+
+`transport: tcp` is the default and the old protocol. The origin always serves TCP; `quic_listen` adds QUIC. So the ends
+can be updated in either order and rolled back alone. Configuration files without the new keys load unchanged.
+The cache and `known.fcsk` formats are unchanged.
+
+## Settings
+
+| Side | Key | Default | Meaning |
+|---|---|---|---|
+| gateway | `transport` | `tcp` | `tcp` or `quic` |
+| gateway | `quic_addr` | `origin_addr` | the origin's `quic_listen` |
+| gateway | `quic_connections` | 0 | 0: one per player; n: all players share n |
+| gateway | `control_stream` | false | Keep Alives on their own stream |
+| gateway | `tcp_fallback` | true | TCP while QUIC does not get through |
+| gateway | `quic_timeout` | 3s | how long a session tries QUIC first |
+| origin | `quic_listen` | empty (off) | UDP address |
+| both | `congestion` | `bbr` | `bbr` or `reno`, for what that side sends |
+
+Counters in the SIGUSR1 dump: gateway `QuicSessions`, `QuicDials`, `QuicDialErrors`, `QuicOutages`, `TcpFallbacks`,
+`PrioWrites`; origin `QuicConns`, `QuicActive`.
+
+## Build
+
+```
+apt-get install libdeflate-dev
+CGO_ENABLED=1 go build -tags "libdeflate netgo osusergo" -trimpath \
+  -ldflags "-linkmode external -extldflags -static" ./cmd/fcns-origin ./cmd/fcns-gateway
+go test ./...
+```
+
+## Introducing it (every step needs the owner's approval)
+
+1. Keep the current binaries and configuration files (`*.pre-quic`) and note `corrupt`, `wants`, `refs`.
+2. **Origin**: new binary, unchanged configuration. Restart. Java players reconnect once.
+3. **Gateway**: new binary, unchanged configuration (`transport: tcp`). Restart. Same behaviour as before; watch for a day.
+4. **Origin**: add `quic_listen` on the WireGuard address; its UDP port must be reachable from the gateway *inside
+   WireGuard only* (in Kubernetes: a UDP port on the existing private Service). Restart. Players still use TCP.
+5. **Gateway**: `transport: quic`. Restart. Check `QuicSessions` grows, `TcpFallbacks` stays 0, `corrupt` and `delta_fails` stay 0.
+
+Steps 2 and 3 can be swapped.
+
+## Rolling back
+
+- To TCP: `transport: tcp` on the gateway and restart it. Nothing on the origin needs to change.
+- To the previous build: put either binary back, in any order. Remove the new keys from that side's configuration first:
+  older builds refuse unknown keys.
+- Cache and known set stay valid either way.
