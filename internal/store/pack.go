@@ -490,8 +490,10 @@ func readRecord(f *os.File, off int64, n int) ([]byte, Key, error) {
 	return data, k, nil
 }
 
-func (p *Pack) Put(data []byte) (Key, error) {
-	k := KeyOf(data)
+func (p *Pack) Put(data []byte) (Key, error) { return p.PutKey(KeyOf(data), data) }
+
+// PutKey is Put for a caller that has just checked that k is KeyOf(data).
+func (p *Pack) PutKey(k Key, data []byte) (Key, error) {
 	if len(data) > p.cfg.MaxObject {
 		p.mu.Lock()
 		p.st.Rejected++

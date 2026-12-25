@@ -238,3 +238,8 @@ type Store interface {
 	Verify() (checked, removed int, err error)
 	Close() error
 }
+
+// KeyPutter is a Store that can skip hashing an object whose key was just verified.
+type KeyPutter interface {
+	PutKey(k Key, data []byte) (Key, error)
+}

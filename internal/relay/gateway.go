@@ -593,6 +593,13 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 		d, err := g.Store.Get(key)
 		return d, store.TierDisk, err
 	}
+	// put caches an object whose SHA-256 was just found to be key
+	put := func(key [32]byte, body []byte) (store.Key, error) {
+		if kp, ok := g.Store.(store.KeyPutter); ok {
+			return kp.PutKey(key, body)
+		}
+		return g.Store.Put(body)
+	}
 	countTier := func(tier int, short bool, since time.Time) {
 		d := time.Since(since)
 		if tier == store.TierRAM {
@@ -691,7 +698,7 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			}
 			g.Stats.Datas.Add(1)
 			g.Stats.DataBytes.Add(uint64(len(body)))
-			if _, perr := g.Store.Put(body); perr == nil {
+			if _, perr := put(key, body); perr == nil {
 				g.Stats.Stored.Add(1)
 				stored = append(stored, key[:]...)
 			} else {
@@ -758,7 +765,7 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			g.Stats.Deltas.Add(1)
 			g.Stats.ProcDelta.Observe(time.Since(tdelta))
 			g.Stats.DeltaBytes.Add(uint64(len(body)))
-			if _, perr := g.Store.Put(body); perr == nil {
+			if _, perr := put(key, body); perr == nil {
 				g.Stats.Stored.Add(1)
 				stored = append(stored, key[:]...)
 			} else {
