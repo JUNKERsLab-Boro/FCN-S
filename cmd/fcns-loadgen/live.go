@@ -51,6 +51,7 @@ var (
 	spread   = flag.Int("spread", 0, "world: chunks between the players' paths (0: all share one path)")
 	chunkKB  = flag.Int("chunkkb", 12, "world: about this many KiB per compressed chunk")
 	changeEv = flag.Duration("change", 500*time.Millisecond, "world: one chunk in view changes this often (0: never)")
+	hogs     = flag.Int("hogs", 0, "world and players: the first players run through new terrain without pause, far from the others; their delays are not counted")
 	series   = flag.String("series", "", "players: append one JSON line per second to this file")
 )
 
@@ -225,6 +226,10 @@ func (w *world) serve(c net.Conn) {
 	loaded := map[pos]bool{}
 	var want []chunkID
 	z0 := pl * int32(*spread)
+	hog := int(pl) < *hogs
+	if hog {
+		z0 = 1000 * (pl + 1)
+	}
 	var px int32
 	view := func() {
 		rad := int32(*radius)
@@ -270,7 +275,10 @@ func (w *world) serve(c net.Conn) {
 			binary.BigEndian.PutUint64(noise, r.Uint64())
 			q.put(packet(true, idNoise, noise))
 		}
-		if *step > 0 && time.Since(lastStep) >= *step && len(want) == 0 {
+		if hog && len(want) == 0 {
+			px++
+			view()
+		} else if *step > 0 && time.Since(lastStep) >= *step && len(want) == 0 {
 			lastStep = time.Now()
 			n := int32(time.Since(start) / *step) % int32(2**pathLen)
 			if n > int32(*pathLen) {
@@ -374,7 +382,9 @@ func (l *live) play(pl int, until time.Time) error {
 	gap := 0.0
 	flush := func() {
 		l.mu.Lock()
-		l.chat, l.ka, l.chunk = append(l.chat, chat...), append(l.ka, ka...), append(l.chunk, chunk...)
+		if pl >= *hogs { // what the others feel
+			l.chat, l.ka, l.chunk = append(l.chat, chat...), append(l.ka, ka...), append(l.chunk, chunk...)
+		}
 		l.bytes, l.chunks = l.bytes+nb, l.chunks+nc
 		l.perPlayer[pl] += cb
 		l.kaGap = max(l.kaGap, gap)

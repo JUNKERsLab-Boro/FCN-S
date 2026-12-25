@@ -143,7 +143,7 @@ def run(net,variant,cond,n,rep,a):
     env={**os.environ,**({} if a.gso else {'QUIC_GO_DISABLE_GSO':'true'})}
     def start(home,name,cmd): p=net.popen(home,cmd,stdout=open(f'{WORK}/{name}.log','w'),stderr=subprocess.STDOUT,env=env); ps.append(p); return p
     try:
-        start(True,'world',[f'{BIN}/src/fcns-loadgen','-listen',f'{H}:25610']+(['-role','server','-areas',str(n),'-chunks',str(a.bulk)] if a.bulk else ['-role','world']+a.world.split())); wait_port(net,True,H,25610)
+        start(True,'world',[f'{BIN}/src/fcns-loadgen','-listen',f'{H}:25610']+(['-role','server','-areas',str(n),'-chunks',str(a.bulk)] if a.bulk else ['-role','world','-hogs',str(a.hogs)]+a.world.split())); wait_port(net,True,H,25610)
         target=f'{H}:25610'; gw=og=None
         if VARIANTS[variant]:
             b,gk,ok=VARIANTS[variant]; b,_,bo=b.partition('/'); bo=bo or b
@@ -152,7 +152,7 @@ def run(net,variant,cond,n,rep,a):
             og=start(True,'origin',[f'{BIN}/{bo}/fcns-origin','-c',f'{WORK}/o.yaml']); wait_port(net,True,H,17710)
             gw=start(False,'gateway',[f'{BIN}/{b}/fcns-gateway','-c',f'{WORK}/g.yaml']); wait_port(net,False,V,25587); target=f'{V}:25587'
         net.shape(**c); time.sleep(.2); c0=net.count(); t0=throttled(); cpu0=[proc(p.pid) if p else None for p in(gw,og)]
-        pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','players','-connect',target,'-players',str(n),'-secs',str(a.secs),'-lives',str(a.lives),'-stagger','50ms']+(['-series',f'{a.o}.series'] if a.series else []),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
+        pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','players','-connect',target,'-players',str(n),'-secs',str(a.secs),'-lives',str(a.lives),'-stagger','50ms','-hogs',str(a.hogs)]+(['-series',f'{a.o}.series'] if a.series else []),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
         if a.bulk:
             pl.kill(); pl.wait(); t=time.time()
             pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','client','-connect',target,'-areas',str(n),'-sessions',str(n),'-parallel',str(n),'-chunks',str(a.bulk)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
@@ -194,7 +194,7 @@ def run(net,variant,cond,n,rep,a):
 def main():
     p=argparse.ArgumentParser(); p.add_argument('-o',default='out.jsonl'); p.add_argument('--variants',default='raw,rc1,ng-tcp,quic,quic-ctl,mux'); p.add_argument('--conds',default=','.join(c for c in CONDS if c[:3] not in('fat','soa')))
     p.add_argument('--players',default='1,2,4,8,16,32'); p.add_argument('--reps',type=int,default=1); p.add_argument('--rep0',type=int,default=0); p.add_argument('--secs',type=float,default=25); p.add_argument('--lives',type=int,default=1)
-    p.add_argument('--link',default='veth'); p.add_argument('--check',action='store_true'); p.add_argument('--world',default=''); p.add_argument('--bulk',type=int,default=0,help='chunks per session: pure throughput of cold joins instead of live players'); p.add_argument('--cache',default='256MiB'); p.add_argument('--gso',action='store_true'); p.add_argument('--series',action='store_true')
+    p.add_argument('--link',default='veth'); p.add_argument('--check',action='store_true'); p.add_argument('--world',default=''); p.add_argument('--bulk',type=int,default=0,help='chunks per session: pure throughput of cold joins instead of live players'); p.add_argument('--hogs',type=int,default=0); p.add_argument('--cache',default='256MiB'); p.add_argument('--gso',action='store_true'); p.add_argument('--series',action='store_true')
     a=p.parse_args()
     if os.environ.get('F9A9_NS')!='1':
         os.execvpe('unshare',['unshare','-Urnf','--kill-child',sys.executable,os.path.abspath(__file__)]+sys.argv[1:],{**os.environ,'F9A9_NS':'1'})
