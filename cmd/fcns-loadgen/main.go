@@ -13,6 +13,7 @@
 //	    one JSON line with timing.
 //
 // Players that stay connected: -role world / -role players, see live.go.
+// Real Minecraft players: -role bot, see bot.go.
 package main
 
 import (
@@ -34,7 +35,7 @@ import (
 )
 
 var (
-	role     = flag.String("role", "", "server, client, world or players")
+	role     = flag.String("role", "", "server, client, world, players or bot")
 	listen   = flag.String("listen", "127.0.0.1:25610", "server: listen address")
 	connect  = flag.String("connect", "127.0.0.1:25587", "client: gateway address")
 	areas    = flag.Int("areas", 20, "distinct areas")
@@ -240,8 +241,10 @@ func main() {
 		err = serveWorld()
 	case "players":
 		err = runPlayers()
+	case "bot":
+		err = runBots()
 	default:
-		err = fmt.Errorf("-role server|client|world|players")
+		err = fmt.Errorf("-role server|client|world|players|bot")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fcns-loadgen:", err)
