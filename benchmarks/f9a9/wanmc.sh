@@ -4,6 +4,7 @@
 # The VPS only connects outward; nothing of production changes; test processes are capped and watched.
 # env: HOME_IP (home end of WireGuard) VPS (ssh target) KEY K (kubectl wrapper) POD OUT (result dir) BOTS (fcns-loadgen for this machine)
 #      BIN (dir with gate and <build>/fcns-gateway, <build>/fcns-origin for rc1 ng src; static linux/amd64)
+# Bots are b<line of results.jsonl>x<i>, so that each run starts with new players; the pod's ops.json must hold these names (level 4).
 #      N (4 players) DUR (60 s) CONDS VARIANTS REPS REP0
 # conditions: normal (everyone reconnects halfway: second half has a warm cache), outage (5 s without link), drop (20 -> 2 Mbit/s for 10 s),
 #   gwkill / orkill (kill -9 of gateway / origin, started again after 2 s)
@@ -17,7 +18,7 @@ vpskill() { vps "cd $T 2>/dev/null || exit 0; for f in *.pid; do [ -f \$f ] && k
 tun=
 cleanup() { [ -n "$tun" ] && kill $tun 2>/dev/null; vpskill; podkill; }
 trap cleanup EXIT
-mkdir -p "$OUT"
+mkdir -p "$OUT"; touch "$OUT/results.jsonl"
 (umask 077; head -c 32 /dev/urandom | base64 > "$OUT/key")
 pod 'mkdir -p /lab/t'
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$BIN" -cf - rc1/fcns-origin ng/fcns-origin src/fcns-origin | pod 'tar -C /lab/t -xf -'
@@ -56,7 +57,7 @@ run() {
     # watchdog: end the test at the first sign of pressure on the production host
     nohup sh -c 'for i in \$(seq $((LIFE/5))); do sleep 5; if ! systemctl is-active --quiet fcns-gateway nginx || [ \$(awk \"/MemAvailable/{print int(\\\$2/1024)}\" /proc/meminfo) -lt 120 ]; then kill \$(cat *.pid) 2>/dev/null; echo tripped > guard.tripped; break; fi; done' > /dev/null 2>&1 < /dev/null & echo \$! > watch.pid
     sleep 1"
-  "$BOTS" -role bot -connect 127.0.0.1:25689 -players "$N" -secs "$DUR" -lives $lives -stagger 1s -seq "$OUT" -name "$(echo "$id" | tr -d -)x" > "$OUT/$id.bots" 2> "$OUT/$id.err" & local bots=$!
+  "$BOTS" -role bot -connect 127.0.0.1:25689 -players "$N" -secs "$DUR" -lives $lives -stagger 1s -seq "$OUT" -name "b$(($(wc -l < "$OUT/results.jsonl")))x" > "$OUT/$id.bots" 2> "$OUT/$id.err" & local bots=$!
   sleep $((DUR*2/5))
   case $c in
     outage) pod "tc qdisc replace dev eth0 root netem loss 100%; sleep 5; $SHAPE";;
