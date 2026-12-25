@@ -185,7 +185,7 @@ def run(net,variant,cond,n,rep,a):
                     for x in fs:
                         if (z:=os.path.getsize(f'{d}/{x}'))>65536:
                             with open(f'{d}/{x}','r+b') as f:
-                                for o in range(40000,z-16,65536): f.seek(o); b=f.read(16); f.seek(o); f.write(bytes(y^255 for y in b)); res['damaged']=res.get('damaged',0)+1
+                                for o in range(40000,z-16,65536): f.seek(o); old=f.read(16); f.seek(o); f.write(bytes(y^255 for y in old)); res['damaged']=res.get('damaged',0)+1
             if st['act']=='or': og=start(True,'origin',[f'{BIN}/{bo}/fcns-origin','-c',f'{WORK}/o.yaml']); cpu0[1]=(0,)
             else: gw=start(False,'gateway',[f'{BIN}/{b}/fcns-gateway','-c',f'{WORK}/g.yaml']); cpu0[0]=(0,)
         time.sleep(max(0,s0+a.secs-.4-time.time()))

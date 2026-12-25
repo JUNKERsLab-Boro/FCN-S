@@ -2,6 +2,8 @@ package transport
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
@@ -35,11 +37,18 @@ func Listen(addr string, o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// After a crash the next process answers packets of connections it does not know with a
+	// reset the gateway can verify; without it the players would hang until the idle timeout.
+	rk, err := hkdf.Key(sha256.New, o.PSK, nil, "fcns quic stateless reset", 32)
+	if err != nil {
+		return nil, err
+	}
+	reset := quic.StatelessResetKey(rk)
 	udp, err := net.ListenPacket("udp", addr)
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{o: o, udp: udp, tr: &quic.Transport{Conn: udp}}
+	s := &Server{o: o, udp: udp, tr: &quic.Transport{Conn: udp, StatelessResetKey: &reset}}
 	if s.ln, err = s.tr.Listen(tc, o.quicConfig()); err != nil {
 		udp.Close()
 		return nil, err

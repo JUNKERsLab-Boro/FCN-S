@@ -277,6 +277,26 @@ func TestOriginRestart(t *testing.T) {
 	}
 }
 
+// An origin that is killed says nothing. The one started in its place must end the old
+// sessions at once, not leave them to the idle timeout.
+func TestOriginCrash(t *testing.T) {
+	s := server(t, "127.0.0.1:0")
+	go echo(s.Sessions())
+	addr := s.Addr().String()
+	x, err := client(t, ClientOptions{Addr: addr, Conns: 1}).Dial(echoHandshake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.udp.Close() // nothing gets out any more
+	s.Close()
+	server(t, addr)
+	x.Write([]byte("x"))
+	x.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := x.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the session did not notice the crash: %v", err)
+	}
+}
+
 func TestIdleConnectionsAreReleased(t *testing.T) {
 	s := server(t, "127.0.0.1:0")
 	go echo(s.Sessions())
