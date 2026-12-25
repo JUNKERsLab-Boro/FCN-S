@@ -54,7 +54,7 @@ What keeps this safe:
 - A peer that vanishes is noticed after `idle_timeout` (90 s: F9A8 showed shorter values lose sessions in a 35 to 60 s
   outage). A process that stops tells its peers at once.
   After a crash (`kill -9`) the origin started in its place answers the old connections with a stateless reset (key derived from
-  the pre-shared key), so the players are disconnected and can rejoin at once. If no origin comes back, sessions end by `idle_timeout`
+  the pre-shared key), so the players are disconnected and can rejoin at once; the gateway sends a 40-byte datagram per second and connection to provoke it. If no origin comes back, sessions end by `idle_timeout`
   or by the player's own 30 s limit.
 - A player who does not read fills only their own 1 MiB stream window.
 

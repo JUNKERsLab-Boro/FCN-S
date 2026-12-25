@@ -110,6 +110,7 @@ func (c *Client) connect(ctx context.Context) (*quic.Conn, error) {
 	}
 	c.o.congestion(q)
 	c.open.add(q)
+	go beat(q)
 	return q, nil
 }
 

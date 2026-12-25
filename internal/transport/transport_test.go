@@ -290,7 +290,6 @@ func TestOriginCrash(t *testing.T) {
 	s.udp.Close() // nothing gets out any more
 	s.Close()
 	server(t, addr)
-	x.Write([]byte("x"))
 	x.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := x.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("the session did not notice the crash: %v", err)
