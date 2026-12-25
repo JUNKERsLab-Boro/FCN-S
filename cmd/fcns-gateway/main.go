@@ -90,7 +90,7 @@ func run(path string) error {
 	statsdump.Install(logger, func() any {
 		gs, cs := &g.Stats, st.Stats()
 		m := map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),
-			"RefMisses": gs.RefMisses.Load(), "Datas": gs.Datas.Load(), "DataBytes": gs.DataBytes.Load(), "Stored": gs.Stored.Load(),
+			"RefMisses": gs.RefMisses.Load(), "SharedRefs": gs.SharedRefs.Load(), "Datas": gs.Datas.Load(), "DataBytes": gs.DataBytes.Load(), "Stored": gs.Stored.Load(),
 			"StoreErrors": gs.StoreErrors.Load(), "Corrupt": gs.Corrupt.Load(), "ToClient": gs.ToClient.Load(),
 			"FromClient": gs.FromClient.Load(), "Deltas": gs.Deltas.Load(), "DeltaBytes": gs.DeltaBytes.Load(), "DeltaFails": gs.DeltaFails.Load(),
 			"PacketDeltas": gs.PacketDeltas.Load(), "PrioWrites": gs.PrioWrites.Load(), "Probes": gs.Probes.Load(), "ProbeReplies": gs.ProbeReplies.Load(), "RateDecreases": gs.RateDecreases.Load(), "RateIncreases": gs.RateIncreases.Load(), "ProbeRTTp50us": uint64(gs.ProbeRTT.Quantile(0.5) / time.Microsecond), "ProbeRTTp99us": uint64(gs.ProbeRTT.Quantile(0.99) / time.Microsecond), "L2Hits": gs.L2Hits.Load(), "L3Hits": gs.L3Hits.Load(), "ShortHits": gs.ShortHits.Load(), "ShortMisses": gs.ShortMisses.Load(), "ProcN": gs.Proc.Count(),

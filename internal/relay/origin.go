@@ -49,6 +49,7 @@ type Origin struct {
 	// ControlListener accepts the control streams of sessions whose connection
 	// wants one (transport.ControlWanter): their Keep Alives bypass the queued bulk.
 	AltListener, ControlListener net.Listener
+	sending                      inFlight
 	prio                         sync.Map // token [16]byte -> chan net.Conn
 
 	Lineage *Lineage
@@ -387,6 +388,7 @@ func (o *Origin) handle(tc net.Conn) {
 				o.Stats.Wants.Add(1)
 				o.Stats.WantBytes.Add(uint64(len(f.frame)))
 				o.Known.Forget(f.key)
+				o.sending.remove(f.key)
 				if f.hasBase { // the base may be what the gateway lacked
 					o.Known.Forget(f.base)
 					o.Stats.DeltaWants.Add(1)
@@ -406,6 +408,7 @@ func (o *Origin) handle(tc net.Conn) {
 					var k [32]byte
 					copy(k[:], p)
 					o.Known.Add(k)
+					o.sending.remove(k)
 				}
 			case wire.TClose:
 				if !sentTracker { // the client never completed a handshake
@@ -476,6 +479,7 @@ func (o *Origin) handle(tc net.Conn) {
 	// a server frame at a time; with a control stream, reading runs ahead of the tunnel
 	// so that a Keep Alive behind bulk is seen (and sent) at once
 	sr := &srvReader{o: o, br: br, tr: tr, prio: prio, offCounted: tr.Off()} // start-off streams are already counted
+	share := transport.Secured(tc)                                           // see share.go
 	next, more := sr.next, func() bool { return br.Buffered() > 0 }
 	if control {
 		q := newFrameQueue()
@@ -526,7 +530,7 @@ func (o *Origin) handle(tc net.Conn) {
 		if it.cacheable && len(frame) >= o.MinChunk {
 			key := sha256.Sum256(frame)
 			cpos, hasPos := it.pos, it.hasPos
-			known := o.Known.Has(key)
+			known := o.Known.Has(key) || share && o.sending.has(key)
 			pmu.Lock()
 			useRef := known && held+len(frame) <= o.HoldMax
 			if !useRef && known {
@@ -561,6 +565,9 @@ func (o *Origin) handle(tc net.Conn) {
 			}
 			if hasPos && o.Lineage != nil {
 				o.Lineage.Put(cpos, key, frame)
+			}
+			if share && !useRef {
+				o.sending.add(key)
 			}
 			switch {
 			case useRef:

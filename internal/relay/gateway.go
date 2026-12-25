@@ -33,6 +33,7 @@ type Gateway struct {
 	OriginAddr string
 	PSK        []byte
 	Store      store.Store
+	arrived    arrivals
 	Epoch      [16]byte      // identifies Store's contents; see LoadEpoch
 	MaxConns   int           // concurrent connections (default 64)
 	QueueMax   int           // bytes buffered while waiting for a missing object (default 8 MiB)
@@ -84,6 +85,7 @@ type GatewayStats struct {
 	Conns, Rejected, Errors  atomic.Uint64
 	RefHits, RefHitBytes     atomic.Uint64 // references answered from the cache
 	RefMisses                atomic.Uint64 // references that needed a WANT
+	SharedRefs               atomic.Uint64 // references that waited for another session's DATA
 	Datas, DataBytes, Stored atomic.Uint64
 	StoreErrors, Corrupt     atomic.Uint64
 	ToClient, FromClient     atomic.Uint64
@@ -593,8 +595,26 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 		d, err := g.Store.Get(key)
 		return d, store.TierDisk, err
 	}
+	// await is lookup for a referenced object that another session may be receiving (share.go)
+	share, noWait := transport.Secured(tc), time.Time{}
+	await := func(key [32]byte) ([]byte, int, error) {
+		d, tier, err := lookup(key)
+		if err == nil || !share || errors.Is(err, store.ErrCorrupt) || time.Now().Before(noWait) {
+			return d, tier, err
+		}
+		if err := flushCtl(); err != nil {
+			return nil, 0, err
+		}
+		if !g.arrived.wait(func() bool { return g.Store.Has(key) }) {
+			noWait = time.Now().Add(10 * time.Second) // it is gone, others may be too: ask at once
+			return nil, 0, err
+		}
+		g.Stats.SharedRefs.Add(1)
+		return lookup(key)
+	}
 	// put caches an object whose SHA-256 was just found to be key
 	put := func(key [32]byte, body []byte) (store.Key, error) {
+		defer g.arrived.notify()
 		if kp, ok := g.Store.(store.KeyPutter); ok {
 			return kp.PutKey(key, body)
 		}
@@ -625,7 +645,7 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			key, n, ok := slots.resolve(binary.BigEndian.Uint64(p[8:]), [4]byte(p[16:20]))
 			if ok {
 				tref := time.Now()
-				data, tier, gerr := lookup(key)
+				data, tier, gerr := await(key)
 				if gerr == nil && len(data) == n {
 					g.Stats.ShortHits.Add(1)
 					g.Stats.RefHits.Add(1)
@@ -658,7 +678,7 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 				slots.add(key, n)
 			}
 			tref := time.Now()
-			data, tier, gerr := lookup(key) // verified: SHA-256(data) == key
+			data, tier, gerr := await(key) // verified: SHA-256(data) == key
 			if gerr == nil && len(data) == n {
 				g.Stats.RefHits.Add(1)
 				g.Stats.RefHitBytes.Add(uint64(n))

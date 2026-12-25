@@ -101,3 +101,36 @@ func TestQUICOriginStillServesTCP(t *testing.T) {
 		t.Fatal("not over TCP")
 	}
 }
+
+// Players who load the same chunks at the same time get each in full only once.
+func TestQUICSharesWhatIsOnItsWay(t *testing.T) {
+	eachQUIC(t, func(t *testing.T, conns int, control bool) {
+		r, _ := quicRig(t, conns, control)
+		sc := manyChunks(200)
+		r.srv.setScript(sc)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() { r.mustExact(r.login()) })
+		}
+		wg.Wait()
+		// not exactly 200: two sessions can look a chunk up at the same instant
+		if n := r.gw.Stats.Datas.Load(); n > 300 || r.gw.Stats.RefMisses.Load() != 0 {
+			t.Fatalf("%d DATA for 200 chunks, %d misses", n, r.gw.Stats.RefMisses.Load())
+		}
+	})
+}
+
+// What was on its way never arrives (its session died): asked for again, only the first after a wait.
+func TestQUICSharedObjectLost(t *testing.T) {
+	r, _ := quicRig(t, 1, false)
+	sc := manyChunks(30)
+	r.srv.setScript(sc)
+	for _, k := range chunkKeys(sc) {
+		r.origin.sending.add(k)
+	}
+	start := time.Now()
+	r.mustExact(r.login())
+	if n, d := r.gw.Stats.RefMisses.Load(), time.Since(start); n != 30 || d > 3*shareWait {
+		t.Fatalf("%d misses, %v", n, d)
+	}
+}

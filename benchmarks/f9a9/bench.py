@@ -35,6 +35,7 @@ VARIANTS={
  # update order: one end new, the other from RC1 or NextGen
  'mix-gw-rc1':('rc1/src',{},{}),'mix-or-rc1':('src/rc1',{},{}),'mix-gw-ng':('ng/src',{},{}),'mix-or-ng':('src/ng',{},{}),
  'fallback':('src/ng',dict(transport='quic'),{}),   # the origin knows no QUIC
+ 'old-quic-ctl':('old',dict(transport='quic',control_stream='true'),{}),'old-mux-ctl':('old',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
  'old-quic':('old',dict(transport='quic'),{}),   # an earlier build of ours, for before/after
  'quic-reno':('src',dict(transport='quic',congestion='reno'),dict(congestion='reno')),
  'mux-reno':('src',dict(transport='quic',quic_connections=1,congestion='reno'),dict(congestion='reno')),
