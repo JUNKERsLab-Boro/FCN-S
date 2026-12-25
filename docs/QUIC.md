@@ -1,6 +1,6 @@
 # FCN-S over QUIC
 
-Status: release candidate on the experiment branch. Not adopted, not in production.
+Status: release candidate on the experiment branch, all tests of F9A9 passed. Not adopted, not in production.
 Measurements: [experiments/F9A9.md](experiments/F9A9.md).
 
 ## Architecture
@@ -87,12 +87,13 @@ Counters in the SIGUSR1 dump: gateway `QuicSessions`, `QuicDials`, `QuicDialErro
 - Shared connection: if it is lost, all players on it reconnect at once. `quic_connections: 0` avoids that and gives up the better
   behaviour on narrow lines.
 - After an outage of some seconds the session continues only when QUIC's backed-off retransmission timer fires, up to about 3 s after the link is back.
-  TCP behaves the same.
+  TCP is no better (real line, 5 s outage: gap 10 s against 6 s).
 - Chat and chunks share one ordered stream. On a full line chat waits; only Keep Alives overtake.
-- About 1.4 times the CPU of TCP and up to 107 MiB (gateway) and 155 MiB (origin) with 32 players on a bad line.
+- 1.4 times the CPU of TCP for both ends together in the lab, twice on the gateway on the real VPS (4% against 2% of a core with 4 players), and up to 107 MiB (gateway) and 155 MiB (origin) with 32 players on a bad line.
 - If the gateway is killed, Paper keeps its players until its own 30 s Keep Alive limit. One who rejoins earlier replaces the old session.
 - If the origin is gone and nothing answers in its place, players hang until their client gives up (30 s).
 - `apernet/quic-go` is a fork without tagged releases, pinned in `go.mod`; security fixes of quic-go have to be followed by hand.
+- `known_max` entries on the origin are kept after the gateway evicted the object (up to 36 MiB; each costs one WANT when used). Older versions too.
 - `cache.max_bytes` of 32 MiB or less is refused with the default 8 MiB object limit (older versions too).
 
 ## Build
