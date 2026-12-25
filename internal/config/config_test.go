@@ -69,3 +69,21 @@ func TestAuthKeyChecks(t *testing.T) {
 		t.Fatalf("good key: %q %v", k, err)
 	}
 }
+
+func TestTransportKeys(t *testing.T) {
+	load := func(extra string) (*File, error) {
+		p := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(p, []byte("cache:\n  dir: /x\ngateway:\n  listen: a\n  origin_addr: b\n"+extra), 0o600)
+		return Load(p)
+	}
+	for _, ok := range []string{"", "  transport: tcp\n", "  transport: quic\n  quic_connections: 2\n  control_stream: true\n  tcp_fallback: false\n"} {
+		if _, err := load(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"  transport: udp\n", "  control_stream: true\n", "  quic_connections: 1\n", "  transport: quic\n  quic_connections: -1\n", "  transport: quic\n  congestion: cubic\n"} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

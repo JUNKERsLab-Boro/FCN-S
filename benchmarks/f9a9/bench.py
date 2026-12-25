@@ -20,6 +20,7 @@ CONDS={
  'loss1':dict(rate=100,rtt=30,loss=1),
  'loss5':dict(rate=100,rtt=30,loss=5),
  'outage':dict(rate=50,rtt=30,loss=0,steps=[(12,dict(loss=100)),(17,dict())]),
+ 'soak':dict(rate=50,rtt=30,loss=.3,steps=[(t+d,x) for t in range(600,86400,600) for d,x in((0,dict(loss=100)),(3,dict()))]), # 3 s without link every 10 min
  'fat':dict(rate=1000,rtt=4,loss=0),
  'fatloss':dict(rate=1000,rtt=30,loss=1),
  'bwdrop':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(rate=3)),(20,dict())]),
@@ -31,6 +32,9 @@ VARIANTS={
  'mux':('src',dict(transport='quic',quic_connections=1),{}),
  'mux-ctl':('src',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
  'pool4-ctl':('src',dict(transport='quic',quic_connections=4,control_stream='true'),{}),
+ # update order: one end new, the other from RC1 or NextGen
+ 'mix-gw-rc1':('rc1/src',{},{}),'mix-or-rc1':('src/rc1',{},{}),'mix-gw-ng':('ng/src',{},{}),'mix-or-ng':('src/ng',{},{}),
+ 'fallback':('src/ng',dict(transport='quic'),{}),   # the origin knows no QUIC
  'old-quic':('old',dict(transport='quic'),{}),   # an earlier build of ours, for before/after
  'quic-reno':('src',dict(transport='quic',congestion='reno'),dict(congestion='reno')),
  'mux-reno':('src',dict(transport='quic',quic_connections=1,congestion='reno'),dict(congestion='reno')),
@@ -124,7 +128,7 @@ def wait_port(net,home,addr,port):
         time.sleep(.05)
     raise SystemExit(f'nothing listens on {addr}:{port}')
 def dump(log):
-    t=[x for x in open(log,errors='replace') if 'stats dump' in x]
+    f=open(log,'rb'); f.seek(max(0,os.path.getsize(log)-200000)); t=[x for x in f.read().decode(errors='replace').split('\n') if 'stats dump' in x]
     if not t: return {}
     r={}
     for k in('tunnel','runtime'):
@@ -140,10 +144,10 @@ def run(net,variant,cond,n,rep,a):
         start(True,'world',[f'{BIN}/src/fcns-loadgen','-listen',f'{H}:25610']+(['-role','server','-areas',str(n),'-chunks',str(a.bulk)] if a.bulk else ['-role','world']+a.world.split())); wait_port(net,True,H,25610)
         target=f'{H}:25610'; gw=og=None
         if VARIANTS[variant]:
-            b,gk,ok=VARIANTS[variant]
-            open(f'{WORK}/o.yaml','w').write(f'origin:\n  listen: "{H}:17710"\n  target_addr: "{H}:25610"\n  auth_key_file: "{k}"\n  known_file: "{WORK}/known"\n'+(f'  quic_listen: "{H}:17710"\n' if gk.get('transport') else '')+''.join(f'  {x}: {y}\n' for x,y in ok.items()))
-            open(f'{WORK}/g.yaml','w').write(f'gateway:\n  listen: "{V}:25587"\n  origin_addr: "{H}:17710"\n  auth_key_file: "{k}"\n'+''.join(f'  {x}: {y}\n' for x,y in gk.items())+f'cache:\n  dir: "{WORK}/cache"\n  max_bytes: 256MiB\n  min_free_bytes: 500MiB\n  ram_cache_bytes: 8MiB\n')
-            og=start(True,'origin',[f'{BIN}/{b}/fcns-origin','-c',f'{WORK}/o.yaml']); wait_port(net,True,H,17710)
+            b,gk,ok=VARIANTS[variant]; b,_,bo=b.partition('/'); bo=bo or b
+            open(f'{WORK}/o.yaml','w').write(f'origin:\n  listen: "{H}:17710"\n  target_addr: "{H}:25610"\n  auth_key_file: "{k}"\n  known_file: "{WORK}/known"\n'+(f'  quic_listen: "{H}:17710"\n' if gk.get('transport') and bo!='ng' or bo=='src' else '')+''.join(f'  {x}: {y}\n' for x,y in ok.items()))
+            open(f'{WORK}/g.yaml','w').write(f'gateway:\n  listen: "{V}:25587"\n  origin_addr: "{H}:17710"\n  auth_key_file: "{k}"\n'+''.join(f'  {x}: {y}\n' for x,y in gk.items())+f'cache:\n  dir: "{WORK}/cache"\n  max_bytes: {a.cache}\n  min_free_bytes: 500MiB\n  ram_cache_bytes: 8MiB\n')
+            og=start(True,'origin',[f'{BIN}/{bo}/fcns-origin','-c',f'{WORK}/o.yaml']); wait_port(net,True,H,17710)
             gw=start(False,'gateway',[f'{BIN}/{b}/fcns-gateway','-c',f'{WORK}/g.yaml']); wait_port(net,False,V,25587); target=f'{V}:25587'
         net.shape(**c); time.sleep(.2); c0=net.count(); t0=throttled(); cpu0=[proc(p.pid) if p else None for p in(gw,og)]
         pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','players','-connect',target,'-players',str(n),'-secs',str(a.secs),'-lives',str(a.lives),'-stagger','50ms']+(['-series',f'{a.o}.series'] if a.series else []),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
@@ -153,7 +157,19 @@ def run(net,variant,cond,n,rep,a):
             out,err=pl.communicate(timeout=120); d=json.loads(out.splitlines()[0]); c1=net.count()
             res.update(mb_s=round(d['Bytes']/d['Seconds']/1e6,1),bad=d['Mismatches'],lost=d['Errors'],p50s=d['P50ms']/1e3,maxs=d['MaxMs']/1e3,throttled_s=round(throttled()-t0,2),cpu=[round(proc(p.pid)[0],2) if p else None for p in(gw,og)],mb=[round(proc(p.pid)[1]) if p else None for p in(gw,og)],oversize=c1['oversize']-c0['oversize'],drops=c1['drops']-c0['drops']); return res
         s0=time.time()
+        stop=threading.Event()
+        def sample():
+            while not stop.wait(30):
+                r=dict(t=round(time.time()-s0))
+                for name,p in(('gateway',gw),('origin',og)):
+                    if p and (x:=proc(p.pid)):
+                        r[name]=dict(cpu=x[0],hwm=round(x[1],1),rss=round(int(re.search(r'VmRSS:\s+(\d+)',open(f'/proc/{p.pid}/status').read())[1])/1024,1),fd=x[2]); p.send_signal(signal.SIGUSR1); time.sleep(.3)
+                        d=dump(f'{WORK}/{name}.log'); r[name].update({y:d[y] for y in('Goroutines','HeapAlloc','CacheDiskBytes','CacheObjects','Known','Corrupt','Errors','QuicOutages','TcpFallbacks','Wants','DeltaFails') if y in d})
+                    elif p: r[name]='died'
+                open(f'{a.o}.proc','a').write(json.dumps(r)+'\n')
+        if a.series: threading.Thread(target=sample,daemon=True).start()
         for at,st in c.get('steps',[]):
+            if at>a.secs-1: break
             time.sleep(max(0,s0+at-time.time())); net.shape(**{**c,**st})
         time.sleep(max(0,s0+a.secs-.4-time.time()))
         for name,p in(('gw',gw),('or',og)):
@@ -161,7 +177,7 @@ def run(net,variant,cond,n,rep,a):
                 r=proc(p.pid); i=0 if name=='gw' else 1
                 if r is None: res[name+'_died']=True; continue
                 res[name+'_cpu'],res[name+'_mb'],res[name+'_fd']=round(r[0]-cpu0[i][0],2),round(r[1],1),r[2]; p.send_signal(signal.SIGUSR1)
-        out,err=pl.communicate(timeout=60); c1=net.count()
+        stop.set(); out,err=pl.communicate(timeout=60); c1=net.count()
         res.update(json.loads(out.splitlines()[-1]) if out.strip() else dict(error=err[-300:]))
         res.update({x:c1[x]-c0[x] for x in c1}); res['throttled_s']=round(throttled()-t0,2) if t0 is not None else None
         for name in('gateway','origin'):
@@ -174,9 +190,9 @@ def run(net,variant,cond,n,rep,a):
             try: p.wait(12)
             except subprocess.TimeoutExpired: p.kill()
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('-o',default='out.jsonl'); p.add_argument('--variants',default='raw,rc1,ng-tcp,quic,quic-ctl,mux'); p.add_argument('--conds',default=','.join(c for c in CONDS if 'fat' not in c))
+    p=argparse.ArgumentParser(); p.add_argument('-o',default='out.jsonl'); p.add_argument('--variants',default='raw,rc1,ng-tcp,quic,quic-ctl,mux'); p.add_argument('--conds',default=','.join(c for c in CONDS if c[:3] not in('fat','soa')))
     p.add_argument('--players',default='1,2,4,8,16,32'); p.add_argument('--reps',type=int,default=1); p.add_argument('--rep0',type=int,default=0); p.add_argument('--secs',type=float,default=25); p.add_argument('--lives',type=int,default=1)
-    p.add_argument('--link',default='veth'); p.add_argument('--check',action='store_true'); p.add_argument('--world',default=''); p.add_argument('--bulk',type=int,default=0,help='chunks per session: pure throughput of cold joins instead of live players'); p.add_argument('--gso',action='store_true'); p.add_argument('--series',action='store_true')
+    p.add_argument('--link',default='veth'); p.add_argument('--check',action='store_true'); p.add_argument('--world',default=''); p.add_argument('--bulk',type=int,default=0,help='chunks per session: pure throughput of cold joins instead of live players'); p.add_argument('--cache',default='256MiB'); p.add_argument('--gso',action='store_true'); p.add_argument('--series',action='store_true')
     a=p.parse_args()
     if os.environ.get('F9A9_NS')!='1':
         os.execvpe('unshare',['unshare','-Urnf','--kill-child',sys.executable,os.path.abspath(__file__)]+sys.argv[1:],{**os.environ,'F9A9_NS':'1'})

@@ -2,6 +2,14 @@
 gateway:
   listen: "127.0.0.1:25587"        # only the local Velocity connects
   origin_addr: "10.77.0.2:17710"   # fcns-origin over WireGuard (example address)
+  # Transport to the origin: tcp (default) or quic. The origin must have quic_listen set.
+  transport: tcp
+  # quic_addr: "10.77.0.2:17710"   # origin's quic_listen (UDP); default: origin_addr
+  # quic_connections: 0            # 0: one connection per player; n: all players share n connections
+  # control_stream: false          # Keep Alives on their own prioritized stream
+  # congestion: bbr                # or reno; for what this side sends
+  # tcp_fallback: true             # new sessions use TCP to origin_addr while QUIC does not get through
+  # quic_timeout: 3s               # how long a session tries QUIC before that
   auth_key_file: "/etc/fcns/key"   # same key as the origin; 16+ bytes, mode 0600
   max_conns: 64
   queue_max: 8MiB                  # per connection, while waiting for a missing object

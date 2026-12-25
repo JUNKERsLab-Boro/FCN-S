@@ -1,6 +1,8 @@
 # fcns-origin (home). Listens only on the WireGuard address.
 origin:
   listen: "10.77.0.2:17710"        # example WireGuard address
+  # quic_listen: "10.77.0.2:17710" # UDP, WireGuard address only; empty (default): TCP only. TCP always stays on.
+  # congestion: bbr                # or reno; for what this side sends over QUIC
   target_addr: "127.0.0.1:25565"   # Paper, bound to 127.0.0.1
   auth_key_file: "/etc/fcns/key"
   known_file: "/var/lib/fcns/known.fcsk"

@@ -204,6 +204,18 @@ func Load(path string) (*File, error) {
 	if f.Cache.Store != "" && f.Cache.Store != "pack" && f.Cache.Store != "files" {
 		return nil, fmt.Errorf("%s: cache.store must be pack or files", path)
 	}
+	var cc []string
+	if f.Gateway != nil {
+		cc = append(cc, f.Gateway.Congestion)
+	}
+	if f.Origin != nil {
+		cc = append(cc, f.Origin.Congestion)
+	}
+	for _, c := range cc {
+		if c != "" && c != "bbr" && c != "reno" {
+			return nil, fmt.Errorf("%s: congestion must be bbr or reno", path)
+		}
+	}
 	return &f, nil
 }
 
