@@ -26,9 +26,10 @@ priority. Nothing else does: chat, entities and chunks depend on each other's or
 What keeps this safe:
 
 - The origin names the session with a random 16-byte token on the session stream; the control stream shows it once.
-- Each Keep Alive carries the stream offset at which the play state began; the gateway holds it until then.
+- Each Keep Alive carries a stream offset: where the play state began, or the end of the last Keep Alive that had to go
+  in line because the control stream was not up yet. The gateway holds it until the session stream has got there.
 - Before a frame that leaves the play state the origin sends how many Keep Alives must have arrived; the gateway waits.
-- Keep Alives use one path for the whole session (never switching back), so their own order holds.
+- Once a session uses the control stream it never switches back, so the Keep Alives' own order holds.
 - If the control stream breaks, the session ends rather than continuing with a Keep Alive missing.
 - The origin reads ahead of the tunnel (at most 8 MiB per session) to find Keep Alives behind bulk. Chunks wait there
   *unencoded*; reference, delta or full is decided when the tunnel has room.

@@ -725,6 +725,9 @@ func (r *srvReader) next() (srvItem, error) {
 			it.sync = r.prio.sync()
 		}
 		r.prio.off += uint64(len(frame))
+		if it.keepAlive { // later ones on the control stream must not overtake this one
+			r.prio.barrier = r.prio.off
+		}
 		if tr.EnteredPlay() {
 			r.prio.barrier = r.prio.off
 			if ping, pong, th, ok := tr.Probe(); ok {

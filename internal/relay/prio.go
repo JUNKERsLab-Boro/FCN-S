@@ -80,7 +80,6 @@ type originPrio struct {
 	w            *wire.Writer // nil until the gateway has connected
 	off, barrier uint64
 	sent, synced uint64
-	inline       bool // a Keep Alive already went on the tunnel: all later ones do too
 }
 
 func (p *originPrio) writer() *wire.Writer {
@@ -93,12 +92,11 @@ func (p *originPrio) writer() *wire.Writer {
 func (p *originPrio) open() bool { return p.sent > p.synced }
 
 func (p *originPrio) send(eligible bool, frame []byte) (bool, error) {
-	if !eligible || p.inline {
+	if !eligible {
 		return false, nil
 	}
 	w := p.writer()
-	if w == nil { // switching later could put a newer Keep Alive ahead of this one
-		p.inline = true
+	if w == nil { // not joined yet: goes in line, and the caller moves the barrier behind it
 		return false, nil
 	}
 	p.sent++

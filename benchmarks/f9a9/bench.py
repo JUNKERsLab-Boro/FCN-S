@@ -185,7 +185,7 @@ def run(net,variant,cond,n,rep,a):
                 d=dump(f'{WORK}/{name}.log'); res[name]={x:d[x] for x in('RefHits','RefMisses','Datas','Deltas','DeltaFails','Wants','PrioWrites','QuicSessions','TcpFallbacks','QuicOutages','Errors','Goroutines','ProcP99us') if x in d}
         return res
     finally:
-        for p in reversed(ps): p.terminate()
+        for p in reversed(ps): p.kill()   # everything has been read; do not wait for grace periods
         for p in ps:
             try: p.wait(12)
             except subprocess.TimeoutExpired: p.kill()

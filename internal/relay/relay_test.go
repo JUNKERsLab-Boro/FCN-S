@@ -238,6 +238,7 @@ type rig struct {
 	gwPaced      net.Listener
 	gwRate       int64 // gateway DownlinkRate for the next startGateway
 	prio         bool  // use the priority connection (set before starting)
+	prioDelay    time.Duration
 	prioLn       net.Listener
 	quicServer   *transport.Server // used by startOrigin / startGateway if set
 	quicClient   *transport.Client
@@ -247,12 +248,13 @@ type rig struct {
 // tests can cut either of the two.
 type twoTCP struct {
 	transport.TCP
-	ctl string
+	ctl   string
+	delay time.Duration // before the control stream opens
 }
 
 type twoTCPConn struct {
 	net.Conn
-	ctl string
+	d *twoTCP
 }
 
 func (d *twoTCP) Dial(hs func(net.Conn) error) (net.Conn, error) {
@@ -260,10 +262,13 @@ func (d *twoTCP) Dial(hs func(net.Conn) error) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return twoTCPConn{c, d.ctl}, nil
+	return twoTCPConn{c, d}, nil
 }
 
-func (c twoTCPConn) OpenControl() (net.Conn, error) { return net.Dial("tcp", c.ctl) }
+func (c twoTCPConn) OpenControl() (net.Conn, error) {
+	time.Sleep(c.d.delay)
+	return net.Dial("tcp", c.d.ctl)
+}
 
 type wantsControl struct{ net.Listener }
 
@@ -347,7 +352,7 @@ func (r *rig) startGateway() {
 		r.gw.Dialer = r.quicClient
 	}
 	if r.prio {
-		r.gw.Dialer = &twoTCP{transport.TCP{Addr: r.originLn.Addr().String()}, r.prioLn.Addr().String()}
+		r.gw.Dialer = &twoTCP{transport.TCP{Addr: r.originLn.Addr().String()}, r.prioLn.Addr().String(), r.prioDelay}
 	}
 	go r.gw.Serve(ln)
 }
