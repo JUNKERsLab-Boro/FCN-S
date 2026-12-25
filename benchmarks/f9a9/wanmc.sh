@@ -25,6 +25,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -C "$BIN" -cf - rc1/fcns-origin ng/fcns-origi
 pod 'umask 077; cat > /lab/t/key' < "$OUT/key"
 vps "mkdir -p $T && chmod 700 $T"
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$BIN" -cf - gate rc1/fcns-gateway ng/fcns-gateway src/fcns-gateway | vps "tar -C $T -xf -"
+(cd "$BIN" && shasum -a 256 gate */fcns-gateway) | vps "cd $T && sha256sum -c --quiet" || { echo "ABORT: transfer to the VPS"; exit 1; }
 vps "umask 077; cat > $T/key" < "$OUT/key"
 SECRET=$(pod 'cat /lab/vsecret')
 ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes -N -L 25689:127.0.0.1:25689 "$VPS" & tun=$!

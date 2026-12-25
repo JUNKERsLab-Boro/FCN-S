@@ -9,17 +9,19 @@ tees=[json.load(tarfile.open(b+'.tee.tar').extractfile(m)) for m in tarfile.open
 lives=[json.loads(x) for x in open(b+'.bots')]
 def integrity(seq):
     """(in order, missing, not from Paper) up to the last packet that arrived."""
-    c=[h for h,i in seq if i not in SKIP]
+    c=[h+i for h,i in seq if i not in SKIP]
     t=max(tees,key=lambda t:len(set(t)&set(c)),default=[]) # login packets differ per session, so this is its own
     where=collections.defaultdict(collections.deque)
     for i,h in enumerate(t): where[h].append(i)
     at=-1; ok=True; extra=0; got=set()
     for h in c:
-        if not where[h]: extra+=1; continue
+        if not where[h]: extra+=1; odd['+'+h[12:]]+=1; continue
         i=where[h].popleft(); ok&=i>at; at=max(at,i); got.add(i)
-    return ok,at+1-len(got),extra
+    lost=[h[12:] for i,h in enumerate(t[:at+1]) if i not in got and h[12:] not in SKIP]
+    odd.update('-'+i for i in lost)
+    return ok,len(lost),extra
 r=dict(id=ID); r['variant'],r['cond'],rep=re.match(r'(.+)-(\w+)-r(\d+)$',ID).groups(); r['rep']=int(rep)
-bad=0; miss=[]; extra=[]
+bad=0; miss=[]; extra=[]; odd=collections.Counter() # packet ids that differ: "-" missing, "+" not from Paper
 for x in lives:
     f=f"{D}/{x['name']}-{x['life']}.seq"
     seq=json.load(open(f)) or []; os.remove(f)
@@ -32,7 +34,7 @@ def lifeset(xs):
         chunks=sum(x['chunks'] for x in s),blocks=sum(x['blocks'] for x in s),chat50=pc(chat,.5),chat95=pc(chat,.95),chat99=pc(chat,.99),chatmax=pc(chat,1),chatlost=sum(x['chatLost'] for x in s),
         kagap=round(max(gaps,default=0),2),mb=round(sum(x['bytes'] for x in s)/1e6,1),ended=[x['ended'][:80] for x in xs if x['ended']])
 r['first']=lifeset([x for x in lives if x['life']==0]); r['later']=lifeset([x for x in lives if x['life']>0])
-r.update(orderBad=bad,missing=sum(miss),extraPerLife=max(extra,default=0),sessions=len(miss))
+r.update(orderBad=bad,missing=sum(miss),extraPerLife=max(extra,default=0),odd=dict(odd),sessions=len(miss))
 h=open(b+'.home').read(); q=json.loads(h[:h.index('\n')]) if h.startswith('[') else [{}]
 r['wireMB']=round(q[0].get('bytes',0)/1e6,2); m=re.search(r'^or (\d+)',h,re.M); r['orMB']=int(m[1])//1024 if m else None
 v=open(b+'.vps').read()

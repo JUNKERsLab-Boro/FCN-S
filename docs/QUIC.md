@@ -101,7 +101,7 @@ Counters in the SIGUSR1 dump: gateway `QuicSessions`, `QuicDials`, `QuicDialErro
 apt-get install libdeflate-dev
 CGO_ENABLED=1 go build -tags "libdeflate netgo osusergo" -trimpath \
   -ldflags "-linkmode external -extldflags -static" ./cmd/fcns-origin ./cmd/fcns-gateway
-go test ./...
+go test ./... && go test -tags libdeflate ./...
 ```
 
 ## Introducing it (every step needs the owner's approval)

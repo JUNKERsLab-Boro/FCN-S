@@ -75,6 +75,7 @@ JUNKERsLab-Boro).
 | Phase 2: chunk awareness | partial: only play-state Chunk Data (0x2c) of protocol 774 is cached, keyed by SHA-256 of the whole frame (`internal/mc`) |
 | Phase 3: references from home, delivery from the VPS cache | **implemented and tested** (`internal/relay`, `internal/wire`, `cmd/fcns-gateway`, `cmd/fcns-origin`), tunnel protocol FCN-S v2 (S9M5: batched references and acknowledgements), **not compatible with FCN v2/v3/v4 or FCN-S v1** |
 | Phase 4: prefetch with bandwidth and priority control | design only |
+| QUIC transport (optional, default is TCP) | release candidate on an experiment branch, not in production: [docs/QUIC.md](docs/QUIC.md) |
 | deployment and rollback | [docs/DEPLOY.md](docs/DEPLOY.md) (not yet performed) |
 | measurements | see "Measured results" above; synthetic relay benchmark vs FCN v4 on a Mac (`benchmarks/run-relay.sh`) |
 
