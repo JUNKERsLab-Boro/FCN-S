@@ -31,6 +31,7 @@ VARIANTS={
  'mux':('src',dict(transport='quic',quic_connections=1),{}),
  'mux-ctl':('src',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
  'pool4-ctl':('src',dict(transport='quic',quic_connections=4,control_stream='true'),{}),
+ 'old-quic':('old',dict(transport='quic'),{}),   # an earlier build of ours, for before/after
  'quic-reno':('src',dict(transport='quic',congestion='reno'),dict(congestion='reno')),
  'mux-reno':('src',dict(transport='quic',quic_connections=1,congestion='reno'),dict(congestion='reno')),
 }

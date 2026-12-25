@@ -181,11 +181,11 @@ func (o *Origin) acceptPrio(ln net.Listener) {
 			if err == nil {
 				var typ byte
 				var p []byte
-				if typ, p, err = wire.NewReader(c, keys.Recv).Next(); err == nil && typ == wire.TPrioOpen && len(p) == 16 {
+				if typ, p, err = wire.NewReader(c, macKey(c, keys.Recv)).Next(); err == nil && typ == wire.TPrioOpen && len(p) == 16 {
 					if ch, ok := o.prio.LoadAndDelete([16]byte(p)); ok { // single use
 						c.SetDeadline(time.Time{})
 						select {
-						case ch.(chan prioJoin) <- prioJoin{c: c, w: wire.NewWriter(c, keys.Send)}:
+						case ch.(chan prioJoin) <- prioJoin{c: c, w: wire.NewWriter(c, macKey(c, keys.Send))}:
 							return // the tunnel owns c now
 						case <-time.After(o.Handshake):
 						}
@@ -267,10 +267,10 @@ func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte, o trans
 			lost()
 		}
 	}()
-	if wire.NewWriter(c, keys.Send).Send(wire.TPrioOpen, token[:]) != nil {
+	if wire.NewWriter(c, macKey(c, keys.Send)).Send(wire.TPrioOpen, token[:]) != nil {
 		return
 	}
-	r := wire.NewReader(c, keys.Recv)
+	r := wire.NewReader(c, macKey(c, keys.Recv))
 	for {
 		typ, b, err := r.Next()
 		if err != nil || typ != wire.TPrio || len(b) <= 8 {
@@ -286,4 +286,12 @@ func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte, o trans
 		p.cond.Broadcast()
 		p.mu.Unlock()
 	}
+}
+
+// macKey is the key for the messages' MACs on c: none if c authenticates them itself.
+func macKey(c net.Conn, key []byte) []byte {
+	if transport.Secured(c) {
+		return nil
+	}
+	return key
 }

@@ -152,6 +152,7 @@ type streamConn struct {
 
 func (s *streamConn) LocalAddr() net.Addr  { return s.c.LocalAddr() }
 func (s *streamConn) RemoteAddr() net.Addr { return s.c.RemoteAddr() }
+func (s *streamConn) secured()             {}
 func (s *streamConn) WantsControl() bool   { return s.control }
 
 func (s *streamConn) Write(p []byte) (int, error) {

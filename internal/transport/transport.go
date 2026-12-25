@@ -46,3 +46,7 @@ func (t *TCP) Dial(handshake func(net.Conn) error) (net.Conn, error) {
 	}
 	return c, nil
 }
+
+// Secured reports whether c authenticates and encrypts every byte itself (TLS inside QUIC,
+// bound to the pre-shared key on both sides), so that a second MAC on top adds nothing.
+func Secured(c net.Conn) bool { _, ok := c.(interface{ secured() }); return ok }

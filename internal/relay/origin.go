@@ -287,9 +287,9 @@ func (o *Origin) handle(tc net.Conn) {
 	o.Known.Epoch(epoch)
 	cw, control := tc.(transport.ControlWanter)
 	control = control && o.ControlListener != nil && cw.WantsControl()
-	w := wire.NewWriter(countWriter{tc, &o.Stats.WireOut}, keys.Send)
+	w := wire.NewWriter(countWriter{tc, &o.Stats.WireOut}, macKey(tc, keys.Send))
 	w.Count = &o.Stats.Wire
-	r := wire.NewReader(tc, keys.Recv)
+	r := wire.NewReader(tc, macKey(tc, keys.Recv))
 	srv, err := net.DialTimeout("tcp", o.Target, 5*time.Second)
 	if err != nil {
 		o.Stats.Errors.Add(1)

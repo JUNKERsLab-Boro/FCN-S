@@ -358,9 +358,9 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 		slots = newSlotTable(false)
 	}
 	failSlot, failKey := int64(-1), [32]byte{} // slot of the last delta that could not be applied
-	w := wire.NewWriter(tc, keys.Send)
+	w := wire.NewWriter(tc, macKey(tc, keys.Send))
 	w.Count = &g.Stats.Wire
-	r := wire.NewReader(tc, keys.Recv)
+	r := wire.NewReader(tc, macKey(tc, keys.Recv))
 	var once sync.Once
 	var stopPacer func()
 	stop := func() {

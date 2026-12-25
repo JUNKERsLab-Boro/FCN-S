@@ -363,6 +363,9 @@ const TypeCount = 16
 // Overhead is the framing cost of one message: type, length and MAC.
 const Overhead = 5 + macLen
 
+// NewWriter returns a writer that authenticates every message with key. A nil key leaves
+// the MAC out: only for a connection that authenticates its bytes itself (QUIC); the
+// other side must do the same.
 func NewWriter(w io.Writer, key []byte) *Writer {
 	return &Writer{w: bufio.NewWriterSize(w, 64<<10), key: key}
 }
@@ -387,15 +390,13 @@ func (w *Writer) Send(typ byte, parts ...[]byte) error {
 	binary.BigEndian.PutUint32(h[1:], uint32(n))
 	var ctr [8]byte
 	binary.BigEndian.PutUint64(ctr[:], w.n)
-	m := hmac.New(sha256.New, w.key)
-	m.Write(ctr[:])
-	m.Write(h[:])
 	w.w.Write(h[:])
 	for _, p := range parts {
-		m.Write(p)
 		w.w.Write(p)
 	}
-	w.w.Write(m.Sum(nil)[:macLen])
+	if w.key != nil {
+		w.w.Write(mac(w.key, append([][]byte{ctr[:], h[:]}, parts...)...)[:macLen])
+	}
 	w.n++
 	if w.Count != nil && int(typ) < TypeCount {
 		w.Count[typ].Add(uint64(Overhead + n))
@@ -430,12 +431,19 @@ func (r *Reader) Next() (byte, []byte, error) {
 	if n > MaxPayload {
 		return 0, nil, ErrTooLarge
 	}
-	p := make([]byte, int(n)+macLen)
+	tail := macLen
+	if r.key == nil {
+		tail = 0
+	}
+	p := make([]byte, int(n)+tail)
 	if _, err := io.ReadFull(r.r, p); err != nil {
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF
 		}
 		return 0, nil, err
+	}
+	if r.key == nil {
+		return h[0], p, nil
 	}
 	var ctr [8]byte
 	binary.BigEndian.PutUint64(ctr[:], r.n)
