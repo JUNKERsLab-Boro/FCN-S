@@ -79,6 +79,20 @@ type Gateway struct {
 	IdleTimeout      time.Duration `yaml:"idle_timeout"`
 	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
 	MaxVersion       int           `yaml:"max_version"` // cap on the tunnel version (0: newest); 2 pins the older protocol
+	// Transport to the origin: tcp (default) or quic (UDP). QuicAddr is the origin's
+	// quic_listen (default: origin_addr, that is the same port number over UDP).
+	Transport string `yaml:"transport"`
+	QuicAddr  string `yaml:"quic_addr"`
+	// QuicConnections: 0 (default) one QUIC connection per player; n: all players share n.
+	QuicConnections int `yaml:"quic_connections"`
+	// ControlStream sends Keep Alives on their own prioritized stream (quic only).
+	ControlStream bool `yaml:"control_stream"`
+	// Congestion for what the gateway sends: bbr (default) or reno (quic only).
+	Congestion string `yaml:"congestion"`
+	// TCPFallback (default true): new sessions use TCP to origin_addr while QUIC fails;
+	// QuicTimeout is how long a session tries QUIC first (default 3s).
+	TCPFallback *bool         `yaml:"tcp_fallback"`
+	QuicTimeout time.Duration `yaml:"quic_timeout"`
 	// DownlinkRate paces each player's downstream to this many bytes per
 	// second and lets Keep Alives overtake queued bulk (default 0: off, e.g. 400KiB).
 	DownlinkRate  Size `yaml:"downlink_rate"`
@@ -103,6 +117,8 @@ type Gateway struct {
 type Origin struct {
 	Listen           string        `yaml:"listen"`      // the WireGuard address only
 	TargetAddr       string        `yaml:"target_addr"` // Paper, e.g. 127.0.0.1:25565
+	QuicListen       string        `yaml:"quic_listen"` // UDP address for gateways with transport: quic; empty (default): off
+	Congestion       string        `yaml:"congestion"`  // for what the origin sends over QUIC: bbr (default) or reno
 	AuthKeyFile      string        `yaml:"auth_key_file"`
 	KnownFile        string        `yaml:"known_file"` // what the gateway confirmed it cached
 	KnownMax         int           `yaml:"known_max"`
@@ -170,6 +186,17 @@ func Load(path string) (*File, error) {
 	}
 	if g := f.Gateway; g != nil && (g.Listen == "" || g.OriginAddr == "") {
 		return nil, fmt.Errorf("%s: gateway.listen and gateway.origin_addr are required", path)
+	}
+	if g := f.Gateway; g != nil {
+		if g.Transport != "" && g.Transport != "tcp" && g.Transport != "quic" {
+			return nil, fmt.Errorf("%s: gateway.transport must be tcp or quic", path)
+		}
+		if g.QuicConnections < 0 {
+			return nil, fmt.Errorf("%s: gateway.quic_connections must not be negative", path)
+		}
+		if g.Transport != "quic" && (g.ControlStream || g.QuicConnections > 0) {
+			return nil, fmt.Errorf("%s: control_stream and quic_connections need transport: quic", path)
+		}
 	}
 	if o := f.Origin; o != nil && (o.Listen == "" || o.TargetAddr == "") {
 		return nil, fmt.Errorf("%s: origin.listen and origin.target_addr are required", path)

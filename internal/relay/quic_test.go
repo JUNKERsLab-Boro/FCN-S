@@ -1,0 +1,103 @@
+package relay
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"fcns/internal/transport"
+)
+
+// quicRig is a rig whose sessions go over QUIC.
+func quicRig(t *testing.T, conns int, control bool) (*rig, *transport.Client) {
+	t.Helper()
+	r := newRig(t)
+	r.stopGateway()
+	r.stopOrigin()
+	qs, err := transport.Listen("127.0.0.1:0", transport.Options{PSK: testPSK})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.quicServer, r.originLn = qs, nil
+	r.startOrigin()
+	qc, err := transport.NewClient(transport.ClientOptions{Options: transport.Options{PSK: testPSK}, Addr: qs.Addr().String(), Conns: conns, Control: control})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.stopGateway(); r.stopOrigin(); qc.Close(); qs.Close() })
+	r.quicClient = qc
+	r.startGateway()
+	return r, qc
+}
+
+func eachQUIC(t *testing.T, f func(t *testing.T, conns int, control bool)) {
+	for _, conns := range []int{0, 1} {
+		for _, control := range []bool{false, true} {
+			t.Run(fmt.Sprintf("conns=%d,control=%v", conns, control), func(t *testing.T) { t.Parallel(); f(t, conns, control) })
+		}
+	}
+}
+
+// DATA, then references, then changed chunks (DELTA), then a lost object (WANT):
+// the player gets the server's bytes.
+func TestQUICByteExact(t *testing.T) {
+	eachQUIC(t, func(t *testing.T, conns int, control bool) {
+		r, _ := quicRig(t, conns, control)
+		for range 3 {
+			r.mustExact(r.login())
+		}
+		if r.gw.Stats.RefHits.Load() == 0 {
+			t.Fatal("no references")
+		}
+		r.srv.setScript(serverScript{chunks: [][3]int{{0, 0, 2}, {1, 0, 2}, {0, 1, 1}}})
+		r.mustExact(r.login())
+		r.stopGateway()
+		r.cacheDir = t.TempDir() // the origin still believes the old epoch's objects are cached
+		r.startGateway()
+		r.mustExact(r.login())
+		if n := r.gw.Stats.Errors.Load(); n != 0 {
+			t.Fatalf("%d errors", n)
+		}
+	})
+}
+
+// Keep Alives keep their own order and all other frames theirs, for many players at once.
+func TestQUICOrder(t *testing.T) {
+	eachQUIC(t, func(t *testing.T, conns int, control bool) {
+		r, _ := quicRig(t, conns, control)
+		sc := many(60, 250*time.Millisecond)
+		r.srv.setScript(sc)
+		wantIDs, wantRest := split(t, sc.bytes(), sc)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				for round := range 3 {
+					ids, rest := split(t, r.login(), sc)
+					if !slices.Equal(ids, wantIDs) || !slices.EqualFunc(rest, wantRest, bytes.Equal) {
+						t.Errorf("round %d: stream differs", round)
+					}
+				}
+			})
+		}
+		wg.Wait()
+		if n := r.gw.Stats.PrioWrites.Load(); control != (n > 0) {
+			t.Fatalf("control stream frames: %d", n)
+		}
+	})
+}
+
+// TCP keeps working on an origin that also serves QUIC, and is what an old gateway uses.
+func TestQUICOriginStillServesTCP(t *testing.T) {
+	r, qc := quicRig(t, 1, true)
+	r.stopGateway()
+	r.quicClient = nil
+	r.startGateway()
+	r.mustExact(r.login())
+	r.mustExact(r.login())
+	if qc.Sessions.Load() != 0 || r.gw.Stats.RefHits.Load() == 0 {
+		t.Fatal("not over TCP")
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"fcns/internal/config"
 	"fcns/internal/relay"
 	"fcns/internal/statsdump"
+	"fcns/internal/transport"
 )
 
 func main() {
@@ -55,11 +56,13 @@ func run(path string) error {
 	o := &relay.Origin{Target: oc.TargetAddr, PSK: key, Known: known, MaxConns: oc.MaxConns, HoldMax: int(oc.HoldMax),
 		MinChunk: oc.MinChunk, Idle: oc.IdleTimeout, Handshake: oc.HandshakeTimeout, Logger: logger,
 		LineageBytes: int64(oc.LineageBytes), DeltaMaxPercent: oc.DeltaMaxPercent, MaxVersion: oc.MaxVersion}
-	if a := os.Getenv("FCNS_PRIO_LISTEN"); a != "" { // experimental priority connection
-		if o.PrioListener, err = net.Listen("tcp", a); err != nil {
+	var qs *transport.Server
+	if oc.QuicListen != "" {
+		if qs, err = transport.Listen(oc.QuicListen, transport.Options{PSK: key, Congestion: oc.Congestion, Idle: oc.IdleTimeout, MaxStreams: oc.MaxConns, Logger: logger}); err != nil {
 			return err
 		}
-		defer o.PrioListener.Close()
+		defer qs.Close()
+		o.AltListener, o.ControlListener = qs.Sessions(), qs.Control()
 	}
 	if oc.Delta != nil && !*oc.Delta {
 		o.LineageBytes = -1
@@ -79,9 +82,12 @@ func run(path string) error {
 		for n, h := range map[string]*relay.LatHist{"Proc": &s.Proc, "ProcRef": &s.ProcRef, "ProcData": &s.ProcData, "ProcDelta": &s.ProcDelta, "ProcRaw": &s.ProcRaw} {
 			m[n+"N"], m[n+"P50us"], m[n+"P95us"], m[n+"P99us"], m[n+"MaxUs"] = h.Count(), uint64(h.Quantile(0.5)/time.Microsecond), uint64(h.Quantile(0.95)/time.Microsecond), uint64(h.Quantile(0.99)/time.Microsecond), uint64(h.Max()/time.Microsecond)
 		}
+		if qs != nil {
+			m["QuicConns"], m["QuicActive"] = uint64(qs.Conns.Load()), uint64(qs.Active())
+		}
 		return relay.AddWireCounts(m, &o.Stats.Wire)
 	})
-	logger.Info("fcns-origin listening", "listen", ln.Addr().String(), "target", oc.TargetAddr, "known", known.Len())
+	logger.Info("fcns-origin listening", "listen", ln.Addr().String(), "quic", oc.QuicListen, "target", oc.TargetAddr, "known", known.Len())
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan error, 1)

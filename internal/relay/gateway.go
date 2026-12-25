@@ -21,6 +21,7 @@ import (
 	"fcns/internal/delta"
 	"fcns/internal/mc"
 	"fcns/internal/store"
+	"fcns/internal/transport"
 	"fcns/internal/wire"
 )
 
@@ -38,12 +39,8 @@ type Gateway struct {
 	Idle       time.Duration // close a connection silent for this long (default 90 s)
 	Handshake  time.Duration // tunnel handshake limit (default 10 s)
 	Logger     *slog.Logger
-	// PrioAddr, if set, is where the origin's priority listener is reached
-	// (experimental; see Origin.PrioListener).
-	PrioAddr string
-	// MuxTag starts each of a session's origin connections with the same 8 random bytes, so
-	// that a sidecar can give them one QUIC connection. Only with such a sidecar in the path.
-	MuxTag     bool
+	// Dialer opens the sessions' connections to the origin (default: TCP to OriginAddr).
+	Dialer     transport.Dialer
 	MaxVersion int // cap on the tunnel version offered (0: the newest); for tests and rollouts
 	// DownlinkRate, if above 0, paces what is written to each player's connection
 	// to that many bytes per second and lets Keep Alives overtake queued bulk
@@ -152,6 +149,9 @@ func (g *Gateway) defaults() {
 	}
 	if g.DownlinkQueue <= 0 {
 		g.DownlinkQueue = 16 << 20
+	}
+	if g.Dialer == nil {
+		g.Dialer = &transport.TCP{Addr: g.OriginAddr}
 	}
 	if g.Logger == nil {
 		g.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -339,28 +339,18 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			"firstUpMs", time.Duration(jc.firstUp.Load()).Milliseconds(), "firstDownMs", time.Duration(jc.firstDown.Load()).Milliseconds(),
 			"down1s", at(1), "down2s", at(3), "down5s", at(9), "down10s", at(19), "downTotal", jc.down.Load(), "upTotal", jc.up.Load())
 	}()
-	tc, err := net.DialTimeout("tcp", g.OriginAddr, 5*time.Second)
+	var keys wire.Keys
+	tc, err := g.Dialer.Dial(func(c net.Conn) (err error) {
+		keys, err = wire.ClientHandshakeV(c, g.PSK, g.Epoch, g.Handshake, g.MaxVersion)
+		return err
+	})
 	if err != nil {
 		g.Stats.Errors.Add(1)
-		g.Logger.Warn("origin unreachable", "err", err)
+		g.Logger.Warn("no session with the origin", "err", err)
 		return
 	}
 	defer tc.Close()
-	var tag []byte // nil: off
-	if g.MuxTag {
-		tag = make([]byte, 8)
-		rand.Read(tag)
-		if _, err := tc.Write(tag); err != nil {
-			g.Stats.Errors.Add(1)
-			return
-		}
-	}
-	keys, err := wire.ClientHandshakeV(tc, g.PSK, g.Epoch, g.Handshake, g.MaxVersion)
-	if err != nil {
-		g.Stats.Errors.Add(1)
-		g.Logger.Warn("tunnel handshake failed", "err", err)
-		return
-	}
+	ctlOpener, hasCtl := tc.(transport.ControlOpener)
 	hsAt = time.Since(jc.t0)
 	ver := keys.Version
 	var slots *slotTable // L1 (v3)
@@ -395,7 +385,7 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			pacer.SetGovernor(g.governor)
 		}
 	}
-	if g.PrioAddr != "" && pacer == nil { // whole frames must be queued for one to be inserted between them
+	if hasCtl && pacer == nil { // whole frames must be queued for one to be inserted between them
 		pacer = NewPacer(cc, 0, g.QueueMax)
 		stopPacer = pacer.Abort
 	}
@@ -713,8 +703,8 @@ func (g *Gateway) handle(cc0 net.Conn, paced bool) {
 			if len(p) != 16 {
 				return false, wire.ErrProtocol
 			}
-			if g.PrioAddr != "" {
-				go g.readPrio(prio, pacer, [16]byte(p), tag, func() { tc.Close() })
+			if hasCtl {
+				go g.readPrio(prio, pacer, [16]byte(p), ctlOpener, func() { tc.Close() })
 			}
 			return false, nil
 		case wire.TPrioEnd:

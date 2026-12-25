@@ -16,6 +16,7 @@ import (
 
 	"fcns/internal/delta"
 	"fcns/internal/mc"
+	"fcns/internal/transport"
 	"fcns/internal/wire"
 	"fcns/internal/zl"
 )
@@ -44,10 +45,11 @@ type Origin struct {
 	// MaxVersion caps the tunnel version offered (0: the newest); for tests
 	// and for pinning a rollout.
 	MaxVersion int
-	// PrioListener, if set, accepts the gateway's priority connections
-	// (experimental): Keep Alives then bypass the bulk queued on the tunnel.
-	PrioListener net.Listener
-	prio         sync.Map // token [16]byte -> chan net.Conn
+	// AltListener, if set, is a second listener for sessions (QUIC next to TCP).
+	// ControlListener accepts the control streams of sessions whose connection
+	// wants one (transport.ControlWanter): their Keep Alives bypass the queued bulk.
+	AltListener, ControlListener net.Listener
+	prio                         sync.Map // token [16]byte -> chan net.Conn
 
 	Lineage *Lineage
 
@@ -167,9 +169,16 @@ func (o *Origin) Serve(ln net.Listener) error {
 	o.ln, o.conns = ln, make(map[net.Conn]struct{})
 	o.mu.Unlock()
 	sem := make(chan struct{}, o.MaxConns)
-	if o.PrioListener != nil {
-		go o.acceptPrio(o.PrioListener)
+	if o.ControlListener != nil {
+		go o.acceptPrio(o.ControlListener)
 	}
+	if o.AltListener != nil {
+		go o.accept(o.AltListener, sem)
+	}
+	return o.accept(ln, sem)
+}
+
+func (o *Origin) accept(ln net.Listener, sem chan struct{}) error {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -233,6 +242,9 @@ func (o *Origin) Close(grace time.Duration) error {
 	if o.ln != nil {
 		o.ln.Close()
 	}
+	if o.AltListener != nil {
+		o.AltListener.Close()
+	}
 	o.mu.Unlock()
 	done := make(chan struct{})
 	go func() { o.wg.Wait(); close(done) }()
@@ -274,7 +286,9 @@ func (o *Origin) handle(tc net.Conn) {
 	}
 	o.Known.Epoch(epoch)
 	var out io.Writer = tc
-	if o.PrioListener != nil { // queue bulk so that reading the server never waits for the tunnel
+	cw, control := tc.(transport.ControlWanter)
+	control = control && o.ControlListener != nil && cw.WantsControl()
+	if control { // queue bulk so that reading the server never waits for the tunnel
 		aw := newAsyncWriter(tc, 16<<20)
 		defer aw.Close()
 		out = aw
@@ -315,7 +329,7 @@ func (o *Origin) handle(tc net.Conn) {
 			srv.Close()
 		})
 	}
-	if o.PrioListener != nil {
+	if control {
 		defer o.openPrio(w, prio, func() { tc.Close(); srv.Close() })()
 	}
 

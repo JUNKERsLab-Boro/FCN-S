@@ -16,6 +16,7 @@ import (
 
 	"fcns/internal/mc"
 	"fcns/internal/store"
+	"fcns/internal/transport"
 	"fcns/internal/wire"
 )
 
@@ -237,8 +238,42 @@ type rig struct {
 	gwPaced      net.Listener
 	gwRate       int64 // gateway DownlinkRate for the next startGateway
 	prio         bool  // use the priority connection (set before starting)
-	muxTag       bool
 	prioLn       net.Listener
+	quicServer   *transport.Server // used by startOrigin / startGateway if set
+	quicClient   *transport.Client
+}
+
+// twoTCP and wantsControl give the control stream its own TCP connection, so that
+// tests can cut either of the two.
+type twoTCP struct {
+	transport.TCP
+	ctl string
+}
+
+type twoTCPConn struct {
+	net.Conn
+	ctl string
+}
+
+func (d *twoTCP) Dial(hs func(net.Conn) error) (net.Conn, error) {
+	c, err := d.TCP.Dial(hs)
+	if err != nil {
+		return nil, err
+	}
+	return twoTCPConn{c, d.ctl}, nil
+}
+
+func (c twoTCPConn) OpenControl() (net.Conn, error) { return net.Dial("tcp", c.ctl) }
+
+type wantsControl struct{ net.Listener }
+
+type wantsControlConn struct{ net.Conn }
+
+func (wantsControlConn) WantsControl() bool { return true }
+
+func (l wantsControl) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	return wantsControlConn{c}, err
 }
 
 func storeCfg(dir string) store.Config {
@@ -273,8 +308,15 @@ func (r *rig) startOrigin() {
 		if r.prioLn, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			r.t.Fatal(err)
 		}
-		r.origin.PrioListener = r.prioLn
+		r.origin.ControlListener = r.prioLn
 		r.t.Cleanup(func() { r.prioLn.Close() })
+	}
+	if r.quicServer != nil {
+		r.origin.AltListener, r.origin.ControlListener = r.quicServer.Sessions(), r.quicServer.Control()
+	}
+	if r.prio {
+		go r.origin.Serve(wantsControl{ln})
+		return
 	}
 	go r.origin.Serve(ln)
 }
@@ -300,11 +342,13 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	prioAddr := ""
-	if r.prio {
-		prioAddr = r.prioLn.Addr().String()
+	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
+	if r.quicClient != nil {
+		r.gw.Dialer = r.quicClient
 	}
-	r.gw = &Gateway{PrioAddr: prioAddr, MuxTag: r.muxTag, OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
+	if r.prio {
+		r.gw.Dialer = &twoTCP{transport.TCP{Addr: r.originLn.Addr().String()}, r.prioLn.Addr().String()}
+	}
 	go r.gw.Serve(ln)
 }
 

@@ -6,6 +6,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"fcns/internal/config"
 	"fcns/internal/relay"
 	"fcns/internal/statsdump"
+	"fcns/internal/transport"
 )
 
 func main() {
@@ -65,10 +67,26 @@ func run(path string) error {
 			return err
 		}
 	}
-	g := &relay.Gateway{PrioAddr: os.Getenv("FCNS_PRIO_ADDR"), MuxTag: os.Getenv("FCNS_MUX_TAG") == "1", PacedListener: pln, OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
+	g := &relay.Gateway{PacedListener: pln, OriginAddr: gc.OriginAddr, PSK: key, Store: st, Epoch: epoch, MaxConns: gc.MaxConns,
 		QueueMax: int(gc.QueueMax), Idle: gc.IdleTimeout, Handshake: gc.HandshakeTimeout, Logger: logger, MaxVersion: gc.MaxVersion,
 		DownlinkRate: int64(gc.DownlinkRate), DownlinkQueue: int(gc.DownlinkQueue),
 		DownlinkAuto: gc.DownlinkAuto, DownlinkMin: int64(gc.DownlinkMin), DownlinkMax: int64(gc.DownlinkMax), DownlinkTotal: int64(gc.DownlinkTotal), DownlinkMaxWait: gc.DownlinkMaxWait}
+	var qc *transport.Client
+	if gc.Transport == "quic" {
+		co := transport.ClientOptions{Options: transport.Options{PSK: key, Congestion: gc.Congestion, Idle: gc.IdleTimeout, MaxStreams: gc.MaxConns, Logger: logger},
+			Addr: gc.QuicAddr, Conns: gc.QuicConnections, Control: gc.ControlStream, Timeout: gc.QuicTimeout}
+		if co.Addr == "" {
+			co.Addr = gc.OriginAddr
+		}
+		if gc.TCPFallback == nil || *gc.TCPFallback {
+			co.Fallback = &transport.TCP{Addr: gc.OriginAddr}
+		}
+		if qc, err = transport.NewClient(co); err != nil {
+			return err
+		}
+		defer qc.Close()
+		g.Dialer = qc
+	}
 	statsdump.Install(logger, func() any {
 		gs, cs := &g.Stats, st.Stats()
 		m := map[string]uint64{"Conns": gs.Conns.Load(), "RefHits": gs.RefHits.Load(), "RefHitBytes": gs.RefHitBytes.Load(),
@@ -82,10 +100,14 @@ func run(path string) error {
 		for n, h := range map[string]*relay.LatHist{"Proc": &gs.Proc, "ProcL1": &gs.ProcL1, "ProcL2": &gs.ProcL2, "ProcL3": &gs.ProcL3, "ProcDelta": &gs.ProcDelta} {
 			m[n+"N"], m[n+"P50us"], m[n+"P95us"], m[n+"P99us"], m[n+"MaxUs"] = h.Count(), uint64(h.Quantile(0.5)/time.Microsecond), uint64(h.Quantile(0.95)/time.Microsecond), uint64(h.Quantile(0.99)/time.Microsecond), uint64(h.Max()/time.Microsecond)
 		}
+		if qc != nil {
+			m["QuicSessions"], m["QuicDials"], m["QuicDialErrors"] = qc.Sessions.Load(), qc.Dials.Load(), qc.DialErrors.Load()
+			m["QuicOutages"], m["TcpFallbacks"] = qc.Outages.Load(), qc.Fallbacks.Load()
+		}
 		return relay.AddWireCounts(m, &g.Stats.Wire)
 	})
 	s := st.Stats()
-	logger.Info("fcns-gateway listening", "listen", ln.Addr().String(), "origin", gc.OriginAddr,
+	logger.Info("fcns-gateway listening", "listen", ln.Addr().String(), "origin", gc.OriginAddr, "transport", cmp.Or(gc.Transport, "tcp"),
 		"cache_objects", s.Objects, "cache_mib", s.DiskBytes>>20, "open_mode", s.OpenMode, "open", s.OpenDuration)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)

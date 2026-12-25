@@ -1,7 +1,7 @@
 package relay
 
-// Experimental priority connection (F9A7): Keep Alives travel on a second
-// tunnel connection so that bulk queued on the first does not delay them.
+// Control stream: Keep Alives travel on a second, prioritized stream so that
+// bulk queued on the session's own stream does not delay them.
 // Ordering rules: only play-state Keep Alives use it; the gateway writes one
 // no earlier than the frame that entered the play state (the barrier) and
 // has them all before what leaves the play state (TPrioEnd).
@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"fcns/internal/transport"
 	"fcns/internal/wire"
 )
 
@@ -261,19 +262,16 @@ func (p *gatewayPrio) wait(want uint64, limit time.Duration) error {
 }
 
 // lost is called if the connection fails after priority frames came over it.
-func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte, tag []byte, lost func()) {
-	c, err := net.DialTimeout("tcp", g.PrioAddr, 5*time.Second)
+func (g *Gateway) readPrio(p *gatewayPrio, pacer *Pacer, token [16]byte, o transport.ControlOpener, lost func()) {
+	c, err := o.OpenControl()
 	if err != nil {
-		g.Logger.Warn("priority connection failed", "err", err)
+		g.Logger.Warn("control stream failed", "err", err)
 		return // the origin keeps Keep Alives on the tunnel
 	}
 	defer c.Close()
-	if _, err := c.Write(tag); err != nil {
-		return
-	}
 	keys, err := wire.ClientHandshakeV(c, g.PSK, g.Epoch, g.Handshake, g.MaxVersion)
 	if err != nil {
-		g.Logger.Warn("priority handshake failed", "err", err)
+		g.Logger.Warn("control stream handshake failed", "err", err)
 		return
 	}
 	p.mu.Lock()
