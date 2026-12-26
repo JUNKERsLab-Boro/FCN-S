@@ -134,7 +134,11 @@ type Origin struct {
 	Delta           *bool `yaml:"delta"`
 	LineageBytes    Size  `yaml:"lineage_bytes"`
 	DeltaMaxPercent int   `yaml:"delta_max_percent"`
-	MaxVersion      int   `yaml:"max_version"`
+	// LineageDir keeps those packets on disk (pack store, LineageDiskBytes
+	// bound, default 256MiB) so a restarted origin still deltas. Empty: memory only.
+	LineageDir       string `yaml:"lineage_dir"`
+	LineageDiskBytes Size   `yaml:"lineage_disk_bytes"`
+	MaxVersion       int    `yaml:"max_version"`
 }
 
 // File is the whole configuration file. A gateway uses cache + gateway, an

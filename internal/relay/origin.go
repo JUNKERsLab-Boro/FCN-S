@@ -259,10 +259,16 @@ func (o *Origin) Close(grace time.Duration) error {
 		o.mu.Unlock()
 		<-done
 	}
+	var err error
 	if o.Known != nil {
-		return o.Known.Save()
+		err = o.Known.Save()
 	}
-	return nil
+	if o.Lineage != nil {
+		if e := o.Lineage.Close(); err == nil {
+			err = e
+		}
+	}
+	return err
 }
 
 type countWriter struct {
