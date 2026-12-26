@@ -31,6 +31,7 @@ import (
 var (
 	seqDir    = flag.String("seq", "", "bot: directory for the packet sequences")
 	botPrefix = flag.String("name", "bot", "bot: player name prefix")
+	chain     = flag.Bool("chain", false, "bot: for long runs: instead of every packet, write the running hash of every 1000 to -seq NAME-LIFE.chain (benchmarks/f9a10/tee.py does the same)")
 	reach     = flag.Float64("reach", 160, "bot: how far from the start to fly (blocks)")
 )
 
@@ -51,12 +52,29 @@ type botLife struct {
 	KaTimes   []float64 `json:"kaTimes"`
 	Ended     string    `json:"ended"` // empty: stayed until the end
 	seq       [][2]string
+	links     *os.File // -chain
+	sum       [32]byte
+	counted   int
 	first     time.Time
 }
 
 func readVarint(b *bytes.Reader) int { v, _ := binary.ReadUvarint(b); return int(int32(v)) }
 
 func mcString(s string) []byte { return append(varint(len(s)), s...) }
+
+// notServers are the play packets whose place or content is not Paper's when they arrive: Keep Alive
+// and Ping (may overtake) and what the proxy in front writes itself.
+var notServers = map[int]bool{0x2b: true, 0x3b: true, 0x0e: true, 0x10: true, 0x54: true, 0x20: true}
+
+func (r *botLife) link(id int, pkt []byte) {
+	if notServers[id] || r.links == nil {
+		return
+	}
+	r.sum = sha256.Sum256(append(r.sum[:], pkt...))
+	if r.counted++; r.counted%1000 == 0 {
+		fmt.Fprintf(r.links, "%x\n", r.sum[:6])
+	}
+}
 
 func playBot(i, life int, run0, until time.Time) *botLife {
 	r := &botLife{Name: fmt.Sprintf("%s%d", *botPrefix, i), Life: life, Start: time.Since(run0).Seconds()}
@@ -68,6 +86,13 @@ func playBot(i, life int, run0, until time.Time) *botLife {
 		return r
 	}
 	defer c.Close()
+	if *chain && *seqDir != "" {
+		if r.links, err = os.Create(fmt.Sprintf("%s/%s-%d.chain", *seqDir, r.Name, life)); err != nil {
+			r.Ended = err.Error()
+			return r
+		}
+		defer r.links.Close()
+	}
 	threshold, state := -1, "login"
 	var wmu sync.Mutex
 	send := func(id int, fields ...[]byte) {
@@ -207,8 +232,12 @@ func playBot(i, life int, run0, until time.Time) *botLife {
 				send(0x2b) // player loaded
 			}
 			r.Bytes += int64(len(pkt))
-			h := sha256.Sum256(pkt)
-			r.seq = append(r.seq, [2]string{hex.EncodeToString(h[:6]), fmt.Sprintf("%#x", id)})
+			if *chain {
+				r.link(id, pkt)
+			} else {
+				h := sha256.Sum256(pkt)
+				r.seq = append(r.seq, [2]string{hex.EncodeToString(h[:6]), fmt.Sprintf("%#x", id)})
+			}
 			switch id {
 			case 0x2b:
 				r.KaTimes = append(r.KaTimes, time.Since(run0).Seconds())
@@ -293,7 +322,7 @@ func runBots() error {
 				}
 				r := playBot(i, life, run0, until)
 				b, _ := json.Marshal(r)
-				if *seqDir != "" {
+				if *seqDir != "" && !*chain {
 					s, _ := json.Marshal(r.seq)
 					os.WriteFile(fmt.Sprintf("%s/%s-%d.seq", *seqDir, r.Name, life), s, 0o644)
 				}
