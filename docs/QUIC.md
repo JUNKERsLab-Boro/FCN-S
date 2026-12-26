@@ -113,7 +113,7 @@ origin:                                    gateway:
 | `QuicDials`, `QuicConns` | gateway, origin | 1 per start of either process | rising: the shared connection breaks, all players rejoin each time |
 | `QuicActive` | origin | 1 with the shared connection while somebody plays | more, for longer than `idle_timeout` |
 | CPU | both | about twice TCP on the gateway | a core above 50%, or CFS throttling of the origin Pod |
-| memory | both | gateway below 110 MiB, origin below 160 MiB (32 players) | above, or growing for hours |
+| memory | both | gateway below 110 MiB, origin below 160 MiB with 32 players (about 200 for a while when all rejoin at once) | above, or growing for hours |
 | free memory of the VPS | - | above 200 MiB | below 100 MiB: roll back |
 | UDP receive drops (`nstat -az UdpRcvbufErrors`) | both hosts | flat | rising |
 | player reports: time-outs, rejoins of everybody at once | - | none | compare with `QuicDials` |
@@ -128,7 +128,7 @@ origin:                                    gateway:
 - 1.4 times the CPU of TCP for both ends together in the lab, twice on the gateway on the real VPS (4% against 2% of a core with 4 players), and up to 107 MiB (gateway) and 155 MiB (origin) with 32 players on a bad line.
 - If the gateway is killed, Paper keeps its players until its own 30 s Keep Alive limit. One who rejoins earlier replaces the old session.
 - If the origin is gone and nothing answers in its place, players hang until their client gives up (30 s).
-- UDP blocked while players are on: they stand still for about 10 s before they are disconnected and can rejoin over TCP.
+- UDP blocked while players are on: they stand still for 10 to 12 s before they are disconnected and can rejoin over TCP (away 14 s in all, 32 players in the lab).
 - `apernet/quic-go` is a fork without tagged releases, see "Dependencies".
 - `known_max` entries on the origin are kept after the gateway evicted the object (up to 36 MiB; each costs one WANT when used). Older versions too.
 - `cache.max_bytes` of 32 MiB or less is refused with the default 8 MiB object limit (older versions too).
@@ -166,7 +166,7 @@ go test ./... && go test -tags libdeflate ./...
 ## Introducing it: staged plan from TCP to QUIC
 
 Every stage needs the owner's approval, a quiet hour and a note to the players: each restart disconnects the Java players once.
-Bedrock players do not pass through FCN-S (Geyser talks to Paper at home) and are not affected by any stage.
+Bedrock players do not pass through FCN-S (Geyser runs at home, on the other side of WireGuard) and are not affected by any stage.
 
 | Stage | Change | Stay at least | Go on when |
 |---|---|---|---|
