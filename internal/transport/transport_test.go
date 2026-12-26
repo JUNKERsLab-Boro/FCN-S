@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -307,6 +309,95 @@ func TestFallbackAndRecovery(t *testing.T) {
 	}
 	if tcp, _ := dial(); tcp {
 		t.Fatal("still on TCP")
+	}
+}
+
+// cable carries UDP between a client and a server until it is cut.
+type cable struct {
+	net.PacketConn
+	cut atomic.Bool
+}
+
+func newCable(t *testing.T, server net.Addr) *cable {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	w := &cable{PacketConn: pc}
+	go func() {
+		var client net.Addr
+		for buf := make([]byte, 2000); ; {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			to := server
+			if from.String() == server.String() {
+				to = client
+			} else {
+				client = from
+			}
+			if !w.cut.Load() {
+				pc.WriteTo(buf[:n], to)
+			}
+		}
+	}()
+	return w
+}
+
+// UDP is cut under a running session. While TCP works the session ends soon and the next one is
+// on TCP at once; while TCP is dead too it is an outage, and the session goes on afterwards.
+func TestUDPCut(t *testing.T) {
+	for _, outage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outage=%v", outage), func(t *testing.T) {
+			t.Parallel()
+			s := server(t, "127.0.0.1:0")
+			go echo(s.Sessions())
+			tl, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { tl.Close() }()
+			go echo(tl)
+			w := newCable(t, s.Addr())
+			c := client(t, ClientOptions{Addr: w.LocalAddr().String(), Conns: 1, Fallback: &TCP{Addr: tl.Addr().String()}})
+			x, err := c.Dial(echoHandshake)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer x.Close()
+			if outage {
+				tl.Close()
+			}
+			w.cut.Store(true)
+			if outage {
+				time.Sleep(2*quiet + 3*time.Second)
+				if tl, err = net.Listen("tcp", tl.Addr().String()); err != nil {
+					t.Fatal(err)
+				}
+				go echo(tl)
+				w.cut.Store(false)
+				time.Sleep(quiet + 3*time.Second) // long enough for a wrong decision
+				if err := roundTrip(x, 1<<20); err != nil {
+					t.Fatal("the session did not survive the outage: ", err)
+				}
+				return
+			}
+			x.SetReadDeadline(time.Now().Add(2*quiet + 5*time.Second))
+			if _, err := x.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("still waiting: %v", err)
+			}
+			t0 := time.Now()
+			y, err := c.Dial(echoHandshake)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer y.Close()
+			if _, ok := y.(*net.TCPConn); !ok || time.Since(t0) > 500*time.Millisecond {
+				t.Fatalf("%T after %v", y, time.Since(t0))
+			}
+		})
 	}
 }
 

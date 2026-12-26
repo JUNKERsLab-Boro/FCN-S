@@ -75,7 +75,7 @@ func (o *Options) defaults() error {
 
 func (o *Options) quicConfig() *quic.Config {
 	return &quic.Config{
-		EnableDatagrams:      true, // see beat
+		EnableDatagrams:      true, // see Client.watch
 		HandshakeIdleTimeout: 5 * time.Second,
 		MaxIdleTimeout:       o.Idle,
 		KeepAlivePeriod:      min(keepAlivePeriod, o.Idle/3),
@@ -93,24 +93,6 @@ func (o *Options) congestion(c *quic.Conn) {
 	if o.Congestion == BBR {
 		c.SetCongestionControl(bbr.NewBbrSender(bbr.DefaultClock{},
 			min(c.InitialPacketSize(), bbr.GetInitialPacketSize(c.RemoteAddr())), bbr.ProfileStandard))
-	}
-}
-
-// beat makes an origin that crashed and came back answer within a second: its stateless
-// reset is only sent for packets of more than 42 bytes, which pings and acknowledgements are not.
-// Nobody reads the datagrams; the receiver drops them once its small queue is full.
-func beat(c *quic.Conn) {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-c.Context().Done():
-			return
-		case <-t.C:
-			if c.SendDatagram(make([]byte, 40)) != nil {
-				return
-			}
-		}
 	}
 }
 

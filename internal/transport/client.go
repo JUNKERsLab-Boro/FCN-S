@@ -21,7 +21,7 @@ type ClientOptions struct {
 	Control bool // offer a control stream per session
 	// Timeout is how long a new session tries QUIC before it falls back (default 3 s).
 	Timeout  time.Duration
-	Fallback Dialer // used while QUIC does not work; nil: none
+	Fallback *TCP // used while QUIC does not work; nil: none
 }
 
 // Client dials sessions over QUIC and falls back to another Dialer while QUIC does
@@ -110,7 +110,7 @@ func (c *Client) connect(ctx context.Context) (*quic.Conn, error) {
 	}
 	c.o.congestion(q)
 	c.open.add(q)
-	go beat(q)
+	go c.watch(q)
 	return q, nil
 }
 
@@ -143,6 +143,49 @@ func (c *Client) Dial(handshake func(net.Conn) error) (net.Conn, error) {
 	}
 	c.Fallbacks.Add(1)
 	return s, nil
+}
+
+const quiet = 5 * time.Second // see watch
+
+// watch sends a datagram per second. It makes an origin that crashed and came back answer
+// at once: its stateless reset is only sent for packets of more than 42 bytes, which pings and
+// acknowledgements are not. Nobody reads the datagrams; the receiver drops them once its small
+// queue is full.
+//
+// They are acknowledged, so silence means the path is broken. If TCP still gets through, only
+// UDP is blocked: the connection is closed and its players rejoin over TCP, instead of hanging
+// until their client gives up. If TCP is dead too the whole line is, and the sessions are kept.
+func (c *Client) watch(q *quic.Conn) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	var got uint64
+	heard, tcp := time.Now(), time.Time{} // tcp: when TCP got through during this silence
+	for {
+		select {
+		case <-q.Context().Done():
+			return
+		case <-t.C:
+		}
+		if q.SendDatagram(make([]byte, 40)) != nil {
+			return
+		}
+		if n := q.ConnectionStats().PacketsReceived; n != got {
+			got, heard, tcp = n, time.Now(), time.Time{}
+			continue
+		}
+		if c.o.Fallback == nil || time.Since(heard) < quiet {
+			continue
+		}
+		if tcp.IsZero() {
+			if c.o.Fallback.Reachable(time.Second) {
+				tcp = time.Now()
+			}
+		} else if time.Since(tcp) >= quiet { // a line that just came back would have answered by now
+			c.failed(errors.New("transport: UDP is blocked, TCP is not"))
+			q.CloseWithError(0, "")
+			return
+		}
+	}
 }
 
 // session opens one session over QUIC within Timeout. dead: QUIC itself did not work

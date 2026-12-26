@@ -31,6 +31,16 @@ type TCP struct {
 	Timeout time.Duration // default 5 s
 }
 
+// Reachable reports whether the origin accepts TCP connections.
+func (t *TCP) Reachable(d time.Duration) bool {
+	c, err := net.DialTimeout("tcp", t.Addr, d)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
 func (t *TCP) Dial(handshake func(net.Conn) error) (net.Conn, error) {
 	d := t.Timeout
 	if d <= 0 {
