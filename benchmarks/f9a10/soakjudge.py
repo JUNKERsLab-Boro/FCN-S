@@ -5,7 +5,7 @@ import glob,json,re,sys
 def judge(bots,vps,home,sent,got,g,players,secs,warm=1800):
     e=[]; r={}
     if len(bots)!=players or any(b['ended'] or b['life'] or b['secs']<secs-2.5*players for b in bots): e.append('players left: '+str([(b['name'],b['life'],round(b['secs']),b['ended']) for b in bots]))
-    t0=vps[0][0]
+    t0=vps[0][0]; vps,home=[[x for x in y if x[0]-t0<=secs] for y in(vps,home)]  # soak.sh ends the gateway itself at secs+60
     if any(len(x)<6 for x in vps) or any(len(x)<4 for x in home): e.append('a process died'); return e,r
     off=[x[0]-t0 for x in vps if x[5]<players and 30<x[0]-t0<secs-30]
     if off: e.append(f'{len(off)} samples with somebody offline, first at {off[0]} s')
@@ -38,6 +38,7 @@ def selftest():
     V=[[t,300,50000,20,t,1] for t in range(0,14400,15)]; H=[[t,50000,20,t] for t in range(0,14400,30)]; C=['a','b','c']
     ok=lambda b=None,v=V,h=H,s=[C],g={'a':C},st={}:not judge(b or [B()],v,h,s,g,st,1,14400)[0]
     assert ok() and ok(s=[C+['d']]) and not ok(b=[B(ended='x')]) and not ok(b=[B(),B(life=1)]) and not ok(s=[['a','x','c']]) and not ok(g={'a':[]})
+    assert ok(v=V+[[14461]]) and not ok(v=V[:-1]+[[14390]])
     assert not ok(v=V[:99]+[[99*15,300,50000,20,9,0]]+V[100:]) and not ok(v=V[:99]+[[1]]) and not ok(h=[[t,50000+4*t,20,t] for t in range(0,14400,30)]) and not ok(st={'Corrupt':1})
 if __name__=='__main__':
     selftest(); d,n,s=sys.argv[1],int(sys.argv[2]),float(sys.argv[3]); L=lambda f:[[int(y) if y.isdigit() else y for y in x.split()] for x in open(f)]
