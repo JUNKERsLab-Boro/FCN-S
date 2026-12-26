@@ -99,6 +99,23 @@ origin:                                    gateway:
 
 `congestion: reno`, `quic_connections` other than 1 and `control_stream: false` work and are tested, but are not the supported recommendation.
 
+## Performance against TCP, in short
+
+Medians; conditions, ranges and number of runs in [F9A9](experiments/F9A9.md) and [F9A10](experiments/F9A10.md). TCP is the NextGen build with the kernel's CUBIC, QUIC uses BBR.
+
+| Situation | TCP | QUIC | Where |
+|---|---|---|---|
+| clean, fast line (100 Mbit/s), 32 players join | 549 ms | 589 ms | lab, 3 runs |
+| 1% loss, 8 players: Keep Alive p99 | 1289 ms | 52 ms | lab, 3 runs |
+| 20 Mbit/s, 8 players arrive together with an empty cache: join, Keep Alive p99, wire | 7.8 s, 5.7 s, 67 MB | 1.5 s, 0.11 s, 13 MB | real WAN, 2 runs |
+| 4 Mbit/s, the same with 8 to 32 players | nobody in within 30 s | everybody in 5 to 6 s | real WAN, 2 runs |
+| 5 s without link, 8 players: Keep Alive p99 | 16.5 s | 8.4 s | real WAN, 2 runs |
+| origin crash, 32 players: away | 9.0 s | 4.5 s | lab, 3 runs |
+| gateway crash, 32 players: away | 3.2 s | 3.5 s | lab, 3 runs |
+| CPU of both ends, 32 players | 10.1 s in 14 s | 13.8 s in 14 s | lab, 3 runs |
+
+QUIC pays on lossy or narrow lines and when players arrive together. On a clean fast line with a warm cache it brings nothing and costs CPU: staying on TCP is a sound choice there.
+
 ## Monitoring
 
 `kill -USR1` writes a `stats dump` line to the log of either process.
@@ -174,7 +191,7 @@ Bedrock players do not pass through FCN-S (Geyser runs at home, on the other sid
 | 1 | **origin**: new binary, unchanged configuration | 1 hour | players rejoin, counters healthy |
 | 2 | **gateway**: new binary, unchanged configuration (`transport: tcp`) | 1 day | `Corrupt` and `DeltaFails` 0, memory flat |
 | 3 | **origin**: `quic_listen` on the WireGuard address; its UDP port reachable *inside WireGuard only* (Kubernetes: a UDP port on the existing private Service) | 1 hour | still TCP, nothing changed for players |
-| 4 | **gateway**: `transport: quic` | 1 day with few players | `QuicSessions` grows, `TcpFallbacks` 0, no mass rejoins |
+| 4 | **gateway**: `transport: quic`; the owner joins first, once with Java and once with Bedrock | 1 day with few players | `QuicSessions` grows, `TcpFallbacks` 0, no mass rejoins |
 | 5 | stay on QUIC through busy evenings | 1 week | monitoring table healthy |
 | 6 | keep the TCP path: it is the fallback | always | - |
 
