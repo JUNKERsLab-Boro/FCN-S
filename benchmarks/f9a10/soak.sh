@@ -19,7 +19,7 @@ start)
     setsid nohup python3 /lab/tee.py 25612 25610 /lab/soak/tee chain > tee.log 2>&1 < /dev/null &
     cd /lab/soak; setsid nohup /lab/bin/fcns-origin -c o.yaml > origin.log 2>&1 < /dev/null & echo \$! > or.pid
     tc qdisc replace dev eth0 root tbf rate 20mbit burst 32kb latency 100ms
-    setsid nohup sh -c 'while sleep 30; do p=\$(pgrep -x fcns-origin | head -1); [ -n \"\$p\" ] || { echo \"\$(date +%s) died\"; continue; }; kill -USR1 \$p; echo \"\$(date +%s) \$(awk \"/VmRSS/{print \\\$2}\" /proc/\$p/status) \$(ls /proc/\$p/fd | wc -l) \$(awk \"{print \\\$14+\\\$15}\" /proc/\$p/stat)\"; done' > proc.log 2>&1 < /dev/null & sleep 1; pgrep -x fcns-origin"
+    setsid nohup sh -c 'while sleep 30; do p=\$(pgrep -f \"^/lab/bin/fcns-origin\" | head -1); [ -n \"\$p\" ] || { echo \"\$(date +%s) died\"; continue; }; kill -USR1 \$p; echo \"\$(date +%s) \$(awk \"/VmRSS/{print \\\$2}\" /proc/\$p/status) \$(ls /proc/\$p/fd | wc -l) \$(awk \"{print \\\$14+\\\$15}\" /proc/\$p/stat)\"; done' > proc.log 2>&1 < /dev/null & sleep 1; pgrep -f \"^/lab/bin/fcns-origin\" || echo ORIGIN-MISSING"
   vps "umask 077; cd $T && rm -rf cache *.log *.out seq tripped && mkdir seq
     printf 'gateway:\n  listen: \"127.0.0.1:25688\"\n  origin_addr: \"$HOME_IP:31815\"\n  transport: quic\n  quic_addr: \"$HOME_IP:31811\"\n  auth_key_file: \"'\$PWD'/key\"\ncache:\n  dir: \"'\$PWD'/cache\"\n  max_bytes: 128MiB\n  min_free_bytes: 500MiB\n' > gw.yaml
     nohup $(CAP 130 40) timeout $LIFE ./fcns-gateway -c gw.yaml > gateway.log 2>&1 < /dev/null & echo \$! > gw.pid
@@ -39,5 +39,5 @@ collect)
   mkdir -p "$OUT/home"; pod 'cd /lab/soak && tar -czf - --exclude=key --exclude=known .' | tar -xzf - -C "$OUT/home";;
 stop)
   vps "cd $T 2>/dev/null && kill \$(cat watch.pid bots.pid gw.pid) 2>/dev/null; true"
-  pod 'pkill -x fcns-origin; pkill -f "tee.py 25612"; pkill -f "while sleep 30"; tc qdisc del dev eth0 root 2>/dev/null; true';;
+  pod 'pkill -f "^/lab/bin/fcns-origin"; pkill -f "tee.py 25612"; pkill -f "while sleep 30"; tc qdisc del dev eth0 root 2>/dev/null; true';;
 esac
