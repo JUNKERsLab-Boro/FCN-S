@@ -113,7 +113,7 @@ origin:                                    gateway:
 | `QuicDials`, `QuicConns` | gateway, origin | 1 per start of either process | rising: the shared connection breaks, all players rejoin each time |
 | `QuicActive` | origin | 1 with the shared connection while somebody plays | more, for longer than `idle_timeout` |
 | CPU | both | about twice TCP on the gateway | a core above 50%, or CFS throttling of the origin Pod |
-| memory | both | gateway below 110 MiB, origin below 160 MiB with 32 players (about 200 for a while when all rejoin at once) | above, or growing for hours |
+| memory | both | gateway below 120 MiB, origin below 165 MiB with 32 players (about 200 for a while when all rejoin at once) | above, or growing for hours |
 | free memory of the VPS | - | above 200 MiB | below 100 MiB: roll back |
 | UDP receive drops (`nstat -az UdpRcvbufErrors`) | both hosts | flat | rising |
 | player reports: time-outs, rejoins of everybody at once | - | none | compare with `QuicDials` |
@@ -125,7 +125,7 @@ origin:                                    gateway:
 - After an outage of some seconds the session continues only when QUIC's backed-off retransmission timer fires, up to about 3 s after the link is back.
   TCP is no better (real line, 5 s outage: gap 10 s against 6 s).
 - Chat and chunks share one ordered stream. On a full line chat waits; only Keep Alives overtake.
-- 1.4 times the CPU of TCP for both ends together in the lab, twice on the gateway on the real VPS (4% against 2% of a core with 4 players), and up to 107 MiB (gateway) and 155 MiB (origin) with 32 players on a bad line.
+- 1.4 times the CPU of TCP for both ends together in the lab, twice on the gateway on the real VPS (4% against 2% of a core with 4 players; 21% with 32), and up to 114 MiB (gateway) and 161 MiB (origin) with 32 players on a bad line, about 200 at the origin when all rejoin at once.
 - If the gateway is killed, Paper keeps its players until its own 30 s Keep Alive limit. One who rejoins earlier replaces the old session.
 - If the origin is gone and nothing answers in its place, players hang until their client gives up (30 s).
 - UDP blocked while players are on: they stand still for 10 to 12 s before they are disconnected and can rejoin over TCP (away 14 s in all, 32 players in the lab).
