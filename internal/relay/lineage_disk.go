@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -61,8 +62,9 @@ func (l *Lineage) Save() error {
 		return nil
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	return writeLineagePos(d.path, d.pos)
+	pos := maps.Clone(d.pos) // sessions record meanwhile: do not hold them up while the file is written
+	d.mu.Unlock()
+	return writeLineagePos(d.path, pos)
 }
 
 // Close releases the pack store after Save.

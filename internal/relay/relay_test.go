@@ -247,6 +247,7 @@ type rig struct {
 	prioLn       net.Listener
 	quicServer   *transport.Server // used by startOrigin / startGateway if set
 	quicClient   *transport.Client
+	lineage      *Lineage // for the next startOrigin
 }
 
 // twoTCP and wantsControl give the control stream its own TCP connection, so that
@@ -313,7 +314,8 @@ func (r *rig) startOrigin() {
 		}
 	}
 	r.originLn = ln
-	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 100000), MaxVersion: r.orVer}
+	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 100000), MaxVersion: r.orVer, Lineage: r.lineage}
+	r.lineage = nil
 	if r.prio {
 		if r.prioLn, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			r.t.Fatal(err)

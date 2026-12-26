@@ -67,7 +67,11 @@ func run(path string) error {
 	if oc.Delta != nil && !*oc.Delta {
 		o.LineageBytes = -1
 	}
-	if oc.LineageDir != "" && o.LineageBytes > 0 {
+	var persistent *relay.Lineage
+	if oc.LineageDir != "" && o.LineageBytes >= 0 {
+		if o.LineageBytes == 0 {
+			o.LineageBytes = 32 << 20 // the default; without this lineage_dir alone did nothing
+		}
 		lin := relay.NewLineage(o.LineageBytes)
 		disk := int64(oc.LineageDiskBytes)
 		if disk <= 0 {
@@ -75,6 +79,8 @@ func run(path string) error {
 		}
 		if err := lin.AttachLineageDisk(oc.LineageDir, disk); err != nil {
 			logger.Warn("lineage disk off, memory only", "err", err)
+		} else {
+			persistent = lin
 		}
 		o.Lineage = lin
 	}
@@ -118,6 +124,11 @@ func run(path string) error {
 		case <-save.C:
 			if err := known.Save(); err != nil {
 				logger.Warn("saving known set", "err", err)
+			}
+			if persistent != nil { // else a crash loses every position since the start
+				if err := persistent.Save(); err != nil {
+					logger.Warn("saving lineage positions", "err", err)
+				}
 			}
 		case <-stats.C:
 			logger.Info("fcns-origin stats", "conns", o.Stats.Conns.Load(), "refs", o.Stats.Refs.Load(),
