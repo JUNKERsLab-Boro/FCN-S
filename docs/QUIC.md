@@ -52,9 +52,9 @@ What keeps this safe:
   A session the origin *refuses* (wrong key, connection limit) is not retried over TCP.
 - When QUIC works again, new sessions use it; sessions running on TCP stay there until the player leaves.
 - Running sessions never move between transports. If their connection dies the player is disconnected and rejoins.
-- UDP blocked under running sessions (a firewall change, say): when nothing has arrived for 5 s although TCP to the origin connects, and
-  5 more seconds bring nothing, the gateway closes the connection. The players rejoin over TCP. If TCP is dead too it is an outage of the
-  line, and the sessions are kept. A block of only the direction gateway to origin is not seen while the origin still sends.
+- UDP blocked under running sessions (a firewall change, say): when nothing the gateway sent has been acknowledged for 5 s although TCP to the
+  origin connects, and 5 more seconds bring nothing, the gateway closes the connection. A block of only one direction counts too. The players rejoin over TCP. If TCP is dead too it is an outage of the
+  line, and the sessions are kept.
 - One connection per player: a lost connection ends one session. Shared: it ends all sessions on it.
 - A peer that vanishes is noticed after `idle_timeout` (90 s: F9A8 showed shorter values lose sessions in a 35 to 60 s
   outage). A process that stops tells its peers at once.
