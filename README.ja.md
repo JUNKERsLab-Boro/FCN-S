@@ -41,6 +41,8 @@ FCN-S gateway ══(FCN-S プロトコル、WireGuard 内)══> FCN-S origin 
   プレイヤーの暗号化を終端し、gateway-origin 間は WireGuard と認証付き FCN-S プロトコルで保護してください。
 - origin の待ち受けは、信頼できないネットワークに公開しないでください。
 - 統合版（Geyser/Floodgate）の経路は FCN-S の対象外です。
+- gateway と origin の間は TCP が既定です。QUIC（BBR、共有接続 1 本、control stream）は v3 の QUIC 正式構成として採用済みですが、
+  実験ブランチにあり、本番には未導入です。設定、監視、段階的移行、切り戻しは [docs/QUIC.md](docs/QUIC.md)（英語）にあります。
 - 本リリース候補は試験環境で検証済みですが、公開の本番サーバーでの稼働実績はまだありません。
 
 ## ライセンスと表記
