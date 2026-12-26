@@ -152,13 +152,14 @@ const quiet = 5 * time.Second // see watch
 // acknowledgements are not. Nobody reads the datagrams; the receiver drops them once its small
 // queue is full.
 //
-// They are acknowledged, so silence means the path is broken. If TCP still gets through, only
+// Each is acknowledged, and each acknowledgement gives a new round trip time (packets merely arriving
+// prove nothing: with only our direction blocked the origin keeps repeating itself). None for a while: the path is broken. If TCP still gets through, only
 // UDP is blocked: the connection is closed and its players rejoin over TCP, instead of hanging
 // until their client gives up. If TCP is dead too the whole line is, and the sessions are kept.
 func (c *Client) watch(q *quic.Conn) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	var got uint64
+	var rtt time.Duration
 	heard, tcp := time.Now(), time.Time{} // tcp: when TCP got through during this silence
 	for {
 		select {
@@ -169,8 +170,8 @@ func (c *Client) watch(q *quic.Conn) {
 		if q.SendDatagram(make([]byte, 40)) != nil {
 			return
 		}
-		if n := q.ConnectionStats().PacketsReceived; n != got {
-			got, heard, tcp = n, time.Now(), time.Time{}
+		if n := q.ConnectionStats().LatestRTT; n != rtt {
+			rtt, heard, tcp = n, time.Now(), time.Time{}
 			continue
 		}
 		if c.o.Fallback == nil || time.Since(heard) < quiet {

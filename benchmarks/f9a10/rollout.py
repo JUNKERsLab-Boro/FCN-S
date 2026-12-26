@@ -4,10 +4,10 @@
 BIN/{rc1,ng,src} hold the builds. rollout.py [rc1|ng]: the version in use before. Prints one line per step; exit 1 if anybody fails to
 come back, a byte is wrong, the cache is not reused or the transport is not the expected one."""
 import json,os,re,shutil,signal,subprocess,sys,time
-BIN=os.environ.get('BIN','/w/bin'); W='/tmp/f9a10-rollout'; N=8; STEP=8
+# a stopping process closes its listener at once and lets sessions run on for up to 10 s; hence 11 s more per step below
+BIN=os.environ.get('BIN','/w/bin'); N=8; STEP=8; OLD=sys.argv[1] if len(sys.argv)>1 else 'rc1'; W='/tmp/f9a10-rollout-'+OLD
 if os.environ.get('NS')!='1': os.execvpe('unshare',['unshare','-Urnf','--kill-child',sys.executable,os.path.abspath(__file__)]+sys.argv[1:],{**os.environ,'NS':'1'})
 subprocess.run('ip link set lo up',shell=True,check=True)
-OLD=sys.argv[1] if len(sys.argv)>1 else 'rc1'
 shutil.rmtree(W,ignore_errors=True); os.makedirs(W,0o700); open(W+'/key','w').write(os.urandom(24).hex()); os.chmod(W+'/key',0o600)
 P={}; LOG={}
 def start(name,cmd): LOG[name]=f'{W}/{name}.{time.time():.2f}.log'; P[name]=subprocess.Popen(cmd,stdout=open(LOG[name],'w'),stderr=subprocess.STDOUT)
@@ -26,7 +26,7 @@ S=[(f'before: {OLD} on both sides',None,None,None,0),
  ('origin restarted on QUIC','origin','src',QL,1),('mistake: origin restarted without quic_listen','origin','src','',2),('repaired','origin','src',QL,3),
  ('roll back 1: gateway to TCP','gateway','src','',0),('roll back 2: gateway old build','gateway',OLD,'',0),('roll back 3: origin old build','origin',OLD,'',0)]
 start('world',[f'{BIN}/src/fcns-loadgen','-role','world','-listen','127.0.0.1:25610']); origin(OLD); time.sleep(.5); gateway(OLD); time.sleep(1)
-pl=subprocess.Popen([f'{BIN}/src/fcns-loadgen','-role','players','-connect','127.0.0.1:25587','-players',str(N),'-secs',str(STEP*len(S)+6),'-retry','-series',W+'/series'],stdout=subprocess.PIPE,text=True)
+pl=subprocess.Popen([f'{BIN}/src/fcns-loadgen','-role','players','-connect','127.0.0.1:25587','-players',str(N),'-secs',str((STEP+11)*len(S)),'-retry','-series',W+'/series'],stdout=subprocess.PIPE,text=True)
 ok=True; restarts=0; prev={}
 for name,who,b,x,quic in S:
     if who:

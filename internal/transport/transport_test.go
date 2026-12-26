@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -315,7 +314,8 @@ func TestFallbackAndRecovery(t *testing.T) {
 // cable carries UDP between a client and a server until it is cut.
 type cable struct {
 	net.PacketConn
-	cut atomic.Bool
+	cut    atomic.Bool
+	oneWay bool // cut only what goes to the server
 }
 
 func newCable(t *testing.T, server net.Addr) *cable {
@@ -338,7 +338,7 @@ func newCable(t *testing.T, server net.Addr) *cable {
 			} else {
 				client = from
 			}
-			if !w.cut.Load() {
+			if !w.cut.Load() || w.oneWay && from.String() == server.String() {
 				pc.WriteTo(buf[:n], to)
 			}
 		}
@@ -348,10 +348,12 @@ func newCable(t *testing.T, server net.Addr) *cable {
 
 // UDP is cut under a running session. While TCP works the session ends soon and the next one is
 // on TCP at once; while TCP is dead too it is an outage, and the session goes on afterwards.
+// oneway: only the way to the origin is cut, and the origin keeps repeating what nobody acknowledges.
 func TestUDPCut(t *testing.T) {
-	for _, outage := range []bool{false, true} {
-		t.Run(fmt.Sprintf("outage=%v", outage), func(t *testing.T) {
+	for _, mode := range []string{"both", "oneway", "outage"} {
+		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
+			outage := mode == "outage"
 			s := server(t, "127.0.0.1:0")
 			go echo(s.Sessions())
 			tl, err := net.Listen("tcp", "127.0.0.1:0")
@@ -370,6 +372,12 @@ func TestUDPCut(t *testing.T) {
 			if outage {
 				tl.Close()
 			}
+			if w.oneWay = mode == "oneway"; w.oneWay {
+				go x.Write(make([]byte, 64<<20)) // keeps the origin sending
+				if _, err := io.ReadFull(x, make([]byte, 1<<20)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			w.cut.Store(true)
 			if outage {
 				time.Sleep(2*quiet + 3*time.Second)
@@ -385,7 +393,7 @@ func TestUDPCut(t *testing.T) {
 				return
 			}
 			x.SetReadDeadline(time.Now().Add(2*quiet + 5*time.Second))
-			if _, err := x.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			if _, err := io.Copy(io.Discard, x); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Fatalf("still waiting: %v", err)
 			}
 			t0 := time.Now()

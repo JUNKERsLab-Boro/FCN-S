@@ -49,6 +49,10 @@ FastCDC と LIT/LITZ/REF を採用しない理由:
 - キャッシュの中身は SHA-256 で自己検証する。VPS のディスクが壊れたり改ざんされたりしても、**鍵と違う中身が配信されることはない**。
   ただし、どの鍵を送るかの指示を守るのはプロトコルの認証（HMAC）で、CRC-32C は事故による破損の検出にしか使わない。
 
+- gateway と origin の間のトランスポートは、TCP（既定）と QUIC（任意）から選ぶ（**実装済み**、`internal/transport`）。FCN-S プロトコルはどちらでも同じ。
+  QUIC の正式構成は、BBR、全プレイヤーで共有する接続 1 本、Keep Alive 専用の control stream。UDP が通らないときは TCP に切り替わる。
+  構造、順序と認証の設計、設定、監視、移行と切り戻しは [docs/QUIC.md](docs/QUIC.md)（英語）。
+
 ## 4. Phase 1: 永続キャッシュ（**実装済み**）
 
 コード: `internal/store`（pack.go, files.go, table.go, ram.go）、`internal/config`、`cmd/fcns-cache`、`cmd/fcns-bench`。
