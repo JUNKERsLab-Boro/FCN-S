@@ -26,6 +26,9 @@ CONDS={
  # faults: kill -9 at 10 s, started again 1 s later; players rejoin on their own (-retry), 'lost' counts the disconnects
  'gwkill':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(act='gw'))]),'orkill':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(act='or'))]),
  'corrupt':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(act='corrupt'))]), # gwkill plus damaged bytes in every 64 KiB of the cache files
+ # UDP dropped silently in both directions while TCP works: from before the start, from 10 s on, only until 10 s (use --lives 2)
+ 'noudp':dict(rate=50,rtt=30,loss=0,noudp=True),'udpcut':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(act='noudp'))]),
+ 'udpback':dict(rate=50,rtt=30,loss=0,noudp=True,steps=[(10,dict(act='udp'))]),
  'bwdrop':dict(rate=50,rtt=30,loss=0,steps=[(10,dict(rate=3)),(20,dict())]),
 }
 VARIANTS={
@@ -37,6 +40,7 @@ VARIANTS={
  'pool4-ctl':('src',dict(transport='quic',quic_connections=4,control_stream='true'),{}),
  # update order: one end new, the other from RC1 or NextGen
  'mix-gw-rc1':('rc1/src',{},{}),'mix-or-rc1':('src/rc1',dict(max_version=2),{}),'mix-gw-ng':('ng/src',{},{}),'mix-or-ng':('src/ng',{},{}),
+ 'int':('int',dict(transport='quic'),dict(lineage_dir='/tmp/f9a9/lineage')),'int-tcp':('int',{},dict(lineage_dir='/tmp/f9a9/lineage')),   # with F9E9's persistent bases
  'default':('src',dict(transport='quic'),{}),   # what transport: quic alone gives
  'fallback':('src/ng',dict(transport='quic',quic_connections=0,control_stream='false'),{}),   # the origin knows no QUIC
  'old-quic-ctl':('old',dict(transport='quic',quic_connections=0,control_stream='true'),{}),'old-mux-ctl':('old',dict(transport='quic',quic_connections=1,control_stream='true'),{}),
@@ -76,6 +80,8 @@ class Net:
         for ns,d in s.dev:
             delay=rtt/2 # on lo both directions share the one device, each packet passes once
             sh(f'tc qdisc change dev {d} root handle 1: netem rate {rate}mbit delay {delay}ms limit {lim}'+(f' loss {loss}%' if loss else ''),ns=ns)
+    def udp(s,on):
+        for ns,_ in s.dev: sh('iptables -F INPUT'+('' if on else '; iptables -A INPUT -p udp -j DROP'),ns=ns)
     def count(s):
         w=o=dr=0; per=[]
         for ns,d in s.dev:
@@ -155,7 +161,7 @@ def run(net,variant,cond,n,rep,a):
             open(f'{WORK}/g.yaml','w').write(f'gateway:\n  listen: "{V}:25587"\n  origin_addr: "{H}:17710"\n  auth_key_file: "{k}"\n'+''.join(f'  {x}: {y}\n' for x,y in gk.items())+f'cache:\n  dir: "{WORK}/cache"\n  max_bytes: {a.cache}\n  min_free_bytes: 500MiB\n  ram_cache_bytes: 8MiB\n')
             og=start(True,'origin',[f'{BIN}/{bo}/fcns-origin','-c',f'{WORK}/o.yaml']); wait_port(net,True,H,17710)
             gw=start(False,'gateway',[f'{BIN}/{b}/fcns-gateway','-c',f'{WORK}/g.yaml']); wait_port(net,False,V,25587); target=f'{V}:25587'
-        net.shape(**c); time.sleep(.2); c0=net.count(); t0=throttled(); cpu0=[proc(p.pid) if p else None for p in(gw,og)]
+        net.shape(**c); net.udp(not c.get('noudp')); time.sleep(.2); c0=net.count(); t0=throttled(); cpu0=[proc(p.pid) if p else None for p in(gw,og)]
         pl=net.popen(False,[f'{BIN}/src/fcns-loadgen','-role','players','-connect',target,'-players',str(n),'-secs',str(a.secs),'-lives',str(a.lives),'-stagger','50ms','-hogs',str(a.hogs)]+(['-series',f'{a.o}.series'] if a.series else [])+(['-retry'] if any('act' in x[1] for x in c.get('steps',[])) else []),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
         if a.bulk:
             pl.kill(); pl.wait(); t=time.time()
@@ -178,6 +184,7 @@ def run(net,variant,cond,n,rep,a):
             if at>a.secs-1: break
             time.sleep(max(0,s0+at-time.time()))
             if 'act' not in st: net.shape(**{**c,**st}); continue
+            if st['act'] in('udp','noudp'): net.udp(st['act']=='udp'); continue
             if not gw: continue
             p=og if st['act']=='or' else gw; p.kill(); p.wait(); time.sleep(1)
             if st['act']=='corrupt':
@@ -207,7 +214,7 @@ def run(net,variant,cond,n,rep,a):
             try: p.wait(12)
             except subprocess.TimeoutExpired: p.kill()
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('-o',default='out.jsonl'); p.add_argument('--variants',default='raw,rc1,ng-tcp,quic,quic-ctl,mux'); p.add_argument('--conds',default=','.join(c for c in CONDS if c[:3] not in('fat','soa','gwk','ork','cor')))
+    p=argparse.ArgumentParser(); p.add_argument('-o',default='out.jsonl'); p.add_argument('--variants',default='raw,rc1,ng-tcp,quic,quic-ctl,mux'); p.add_argument('--conds',default=','.join(c for c in CONDS if c[:3] not in('fat','soa','gwk','ork','cor','nou','udp')))
     p.add_argument('--players',default='1,2,4,8,16,32'); p.add_argument('--reps',type=int,default=1); p.add_argument('--rep0',type=int,default=0); p.add_argument('--secs',type=float,default=25); p.add_argument('--lives',type=int,default=1)
     p.add_argument('--link',default='veth'); p.add_argument('--check',action='store_true'); p.add_argument('--world',default=''); p.add_argument('--bulk',type=int,default=0,help='chunks per session: pure throughput of cold joins instead of live players'); p.add_argument('--hogs',type=int,default=0); p.add_argument('--cache',default='256MiB'); p.add_argument('--gso',action='store_true'); p.add_argument('--series',action='store_true')
     a=p.parse_args()

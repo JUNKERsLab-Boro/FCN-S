@@ -134,3 +134,41 @@ func TestQUICSharedObjectLost(t *testing.T) {
 		t.Fatalf("%d misses, %v", n, d)
 	}
 }
+
+// Players on one connection whose servers' chunks differ at the same positions: nobody
+// ever gets a chunk, reference or delta base that belongs to another player's world.
+func TestQUICSessionsStayApart(t *testing.T) {
+	eachQUIC(t, func(t *testing.T, conns int, control bool) {
+		r, _ := quicRig(t, conns, control)
+		world := func(i int) serverScript {
+			sc := serverScript{delta: true}
+			for x := range 60 {
+				v := i
+				if x%3 == 0 {
+					v = 0 // the same for all: shared
+				}
+				sc.chunks = append(sc.chunks, [3]int{x, 0, v})
+			}
+			return sc
+		}
+		r.srv.mu.Lock()
+		r.srv.pick = func(got []byte) serverScript { return world(int(got[len(got)-1])) }
+		r.srv.mu.Unlock()
+		for round := range 3 {
+			var wg sync.WaitGroup
+			for i := range 8 {
+				wg.Go(func() {
+					id := byte((i + round) % 8) // another world than last time: old entries of others are around
+					got := r.session(774, 2, frame(append(append(varint(0), "login"...), id)))
+					if !bytes.Equal(got, world(int(id)).bytes()) {
+						t.Errorf("round %d: player of world %d got other bytes", round, id)
+					}
+				})
+			}
+			wg.Wait()
+		}
+		if s := &r.gw.Stats; s.RefHits.Load() == 0 || s.Deltas.Load() == 0 {
+			t.Fatalf("nothing shared: %d references, %d deltas", s.RefHits.Load(), s.Deltas.Load())
+		}
+	})
+}

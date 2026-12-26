@@ -2,7 +2,9 @@ package transport
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -10,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/apernet/quic-go"
 )
 
 var psk = []byte("0123456789abcdef0123456789abcdef")
@@ -114,6 +118,65 @@ func TestKeyMismatchRefused(t *testing.T) {
 	}
 	if n := s.Conns.Load(); n != 0 {
 		t.Fatalf("server accepted %d connections", n)
+	}
+}
+
+// Whoever cannot prove the key gets no connection, whatever else is right about them:
+// no certificate, a foreign one, the other side's own identity sent back, another protocol.
+func TestStrangersRefused(t *testing.T) {
+	other := []byte("another key of 32 bytes ........")
+	conf := func(key []byte, own, peer string, f func(*tls.Config)) *tls.Config {
+		c, err := tlsConfig(key, own, peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f != nil {
+			f(c)
+		}
+		return c
+	}
+	anyone := func(c *tls.Config) { c.VerifyConnection = nil }
+	for name, tc := range map[string]*tls.Config{
+		"no certificate": conf(psk, "gateway", "origin", func(c *tls.Config) { c.Certificates = nil }),
+		"foreign key":    conf(other, "gateway", "origin", anyone),
+		"reflected role": conf(psk, "origin", "origin", nil),
+		"other protocol": conf(psk, "gateway", "origin", func(c *tls.Config) { c.NextProtos = []string{"h3"} }),
+	} {
+		t.Run("client/"+name, func(t *testing.T) {
+			s := server(t, "127.0.0.1:0")
+			o := Options{PSK: psk}
+			o.defaults()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if c, err := quic.DialAddr(ctx, s.Addr().String(), tc, o.quicConfig()); err == nil { // TLS 1.3: the client may be done before it is refused
+				select {
+				case <-c.Context().Done():
+				case <-ctx.Done():
+					t.Error("not refused")
+				}
+			}
+			if n := s.Conns.Load(); n != 0 {
+				t.Errorf("%d connections accepted", n)
+			}
+		})
+	}
+	for name, tc := range map[string]*tls.Config{
+		"foreign key":    conf(other, "origin", "gateway", anyone),
+		"reflected role": conf(psk, "gateway", "gateway", anyone),
+	} {
+		t.Run("server/"+name, func(t *testing.T) {
+			o := Options{PSK: psk}
+			o.defaults()
+			ln, err := quic.ListenAddr("127.0.0.1:0", tc, o.quicConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			if x, err := client(t, ClientOptions{Addr: ln.Addr().String(), Timeout: time.Second}).Dial(noHandshake); err == nil {
+				x.Close()
+				t.Fatal("the gateway trusts a false origin")
+			}
+		})
 	}
 }
 

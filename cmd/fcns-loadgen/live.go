@@ -341,9 +341,13 @@ func serveWorld() error {
 
 // ---------- players ----------
 
+const clientTimeout = 30 * time.Second // like the real client: nothing received for this long ends the session
+
 type live struct {
 	mu                       sync.Mutex
-	chat, ka, chunk, join    []float64 // ms
+	chat, ka, chunk, join    []float64   // ms
+	away                     []float64   // ms from the last packet before a loss until joined again
+	last                     []time.Time // per player: that last packet; zero while all is well
 	bytes, chunks            int64
 	perPlayer                []int64 // chunk bytes
 	sessions, lost, connErrs int
@@ -376,7 +380,7 @@ func (l *live) play(pl int, until time.Time) error {
 	var chunkSeq, chatSeq, kaSeq uint32
 	var chunkAt time.Time
 	compressed, joined := false, false
-	lastKA := time.Time{}
+	lastKA, heard := time.Time{}, time.Now()
 	var chat, ka, chunk []float64
 	var nb, nc, cb int64
 	gap := 0.0
@@ -401,7 +405,7 @@ func (l *live) play(pl int, until time.Time) error {
 			flush()
 			next = now.Add(time.Second)
 		}
-		c.SetReadDeadline(until.Add(100 * time.Millisecond))
+		c.SetReadDeadline(time.Now().Add(min(clientTimeout, time.Until(until)+100*time.Millisecond)))
 		n, k, err := mc.ReadVarInt(br)
 		if err == nil && (n <= 0 || n > mc.MaxFrame) {
 			l.fault("framing", fmt.Sprint(n))
@@ -413,14 +417,20 @@ func (l *live) play(pl int, until time.Time) error {
 			_, err = io.ReadFull(br, body)
 		}
 		if err != nil {
-			if errors.Is(err, os.ErrDeadlineExceeded) {
+			if errors.Is(err, os.ErrDeadlineExceeded) && time.Now().After(until) {
 				if !lastKA.IsZero() {
 					gap = max(gap, float64(time.Since(lastKA).Milliseconds()))
 				}
 				return nil
 			}
+			l.mu.Lock()
+			if joined {
+				l.last[pl] = heard
+			}
+			l.mu.Unlock()
 			return fmt.Errorf("after %.1fs: %w", time.Since(t0).Seconds(), err)
 		}
+		heard = time.Now()
 		nb += int64(n + k)
 		if !compressed {
 			compressed = true
@@ -466,6 +476,9 @@ func (l *live) play(pl int, until time.Time) error {
 					joined = true
 					l.mu.Lock()
 					l.join = append(l.join, float64(time.Since(t0).Milliseconds()))
+					if x := l.last[pl]; !x.IsZero() {
+						l.away, l.last[pl] = append(l.away, float64(time.Since(x).Milliseconds())), time.Time{}
+					}
 					l.mu.Unlock()
 				}
 				continue
@@ -501,7 +514,7 @@ func quant(v []float64) map[string]float64 {
 }
 
 func runPlayers() error {
-	l := &live{bad: map[string]int{}, perPlayer: make([]int64, *players)}
+	l := &live{bad: map[string]int{}, perPlayer: make([]int64, *players), last: make([]time.Time, *players)}
 	start := time.Now()
 	end := start.Add(time.Duration(*secs * float64(time.Second)))
 	var online atomic.Int64
@@ -578,7 +591,7 @@ func runPlayers() error {
 	}
 	out, _ := json.Marshal(map[string]any{"players": *players, "secs": math.Round(time.Since(start).Seconds()*10) / 10, "sessions": l.sessions,
 		"lost": l.lost, "bad": l.bad, "firstErr": l.firstErr, "bytes": l.bytes, "chunks": l.chunks, "jain": jain, "kaGapMs": l.kaGap,
-		"chat": quant(l.chat), "ka": quant(l.ka), "chunk": quant(l.chunk), "join": quant(l.join)})
+		"chat": quant(l.chat), "ka": quant(l.ka), "chunk": quant(l.chunk), "join": quant(l.join), "away": quant(l.away)})
 	fmt.Println(string(out))
 	if l.lost > 0 || len(l.bad) > 0 {
 		return errors.New("sessions lost or data wrong")

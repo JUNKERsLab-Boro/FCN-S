@@ -165,6 +165,7 @@ type fakeServer struct {
 	ln     net.Listener
 	mu     sync.Mutex
 	script serverScript
+	pick   func(got []byte) serverScript // if set: by what the client sent first
 	got    [][]byte
 }
 
@@ -198,6 +199,10 @@ func newFakeServer(t *testing.T) *fakeServer {
 				}
 				s.mu.Lock()
 				sc := s.script
+				if s.pick != nil {
+					sc = s.pick(got)
+					out = sc.bytes()
+				}
 				s.mu.Unlock()
 				if first, second := sc.parts(); len(sc.after) > 0 { // keep the connection open and send more later
 					c.Write(first)
