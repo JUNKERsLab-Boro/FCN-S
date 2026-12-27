@@ -89,13 +89,6 @@ func (l *Lineage) Put(p chunkPos, key [32]byte, frame []byte) {
 	}
 }
 
-// Bytes reports the memory held.
-func (l *Lineage) Bytes() int64 {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.bytes
-}
-
 // slotTable is one end's L1 table. Both ends call add for every object sent
 // in full on the connection, in stream order, so slot numbers agree without
 // any message. Not safe for concurrent use.

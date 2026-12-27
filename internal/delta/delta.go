@@ -210,15 +210,6 @@ func Apply(base, d []byte, maxOut int) ([]byte, error) {
 	return out, nil
 }
 
-// TargetLen returns the length of the object d rebuilds (without applying it).
-func TargetLen(d []byte) (int, bool) {
-	tl, n := binary.Uvarint(d)
-	if n <= 0 || tl > 1<<30 {
-		return 0, false
-	}
-	return int(tl), true
-}
-
 // alignedDelta encodes target as base with some stretches replaced, for
 // equal-length inputs. It gives up (ok false) if that would not be small.
 func alignedDelta(out, base, target []byte) ([]byte, bool) {

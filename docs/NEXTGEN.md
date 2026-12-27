@@ -1,7 +1,7 @@
 # FCN-S next generation (tunnel v3): design, results, limits
 
-Status: developed and tested in an isolated environment (k3s test namespace, no production
-change). Branch `nextgen`. Everything below says whether it is **measured** or **not measured**.
+Status: on main since F9A11; developed and tested in an isolated environment (k3s test namespace, no production
+change). Everything below says whether it is **measured** or **not measured**.
 
 ## 1. Cache tiers
 

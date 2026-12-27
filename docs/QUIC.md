@@ -1,7 +1,8 @@
 # FCN-S over QUIC
 
 Status: BBR, one shared connection and the control stream are the **adopted QUIC configuration** of FCN-S v3 (owner's decision, F9A10).
-`transport: quic` alone selects it. The default transport stays **TCP**. Not merged to main, not tagged, not in production: each needs its own approval.
+`transport: quic` alone selects it. The default transport stays **TCP**. On main; not tagged and not in production: each needs its own approval.
+Release notes (draft): [RELEASE-v3-quic.md](RELEASE-v3-quic.md).
 Measurements: [experiments/F9A9.md](experiments/F9A9.md) (comparison, soak, real WAN), [experiments/F9A10.md](experiments/F9A10.md) (final checks).
 
 ## Architecture

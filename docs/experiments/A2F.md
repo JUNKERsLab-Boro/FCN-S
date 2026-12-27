@@ -1,5 +1,7 @@
 # FCN-S over A2F: experiment log
 
+> The Rust sidecar and its scripts and raw data (`experiments/a2f-fcn`, `benchmarks/a2f`) are not on main. They stay in the history: the sidecar up to commit 418d7d8, the data up to commit 6d0b3c1.
+
 Branch `experiment/fcns-over-a2f` (worktree `/Users/yuma/FCN-S-a2f`), base `nextgen` cdc9154.
 Upstream A2F pinned at `fb76835fca61f26249ec31a90c076264cbe73a80` (kcjsa/a2f, Apache-2.0, crate 0.4.0 per README). Not vendored; clone kept in scratchpad.
 

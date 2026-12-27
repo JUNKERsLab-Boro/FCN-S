@@ -8,7 +8,6 @@
 package mc
 
 import (
-	"bufio"
 	"bytes"
 	"compress/zlib"
 	"errors"
@@ -91,43 +90,6 @@ func ReadVarInt(r io.ByteReader) (int, int, error) {
 
 func varIntAt(b []byte) (int, int, error) {
 	return ReadVarInt(bytes.NewReader(b))
-}
-
-// ReadFrame reads one frame (length prefix and body) and returns it whole.
-func ReadFrame(r *bufio.Reader) ([]byte, error) {
-	var pre [5]byte
-	n := 0
-	length := uint32(0)
-	for {
-		b, err := r.ReadByte()
-		if err != nil {
-			if n > 0 && err == io.EOF {
-				err = io.ErrUnexpectedEOF
-			}
-			return nil, err
-		}
-		pre[n] = b
-		length |= uint32(b&0x7f) << (7 * n)
-		n++
-		if b&0x80 == 0 {
-			break
-		}
-		if n == 3 { // longer than Minecraft allows
-			return nil, ErrFrameSize
-		}
-	}
-	if length == 0 || int(length)+n > MaxFrame {
-		return nil, ErrFrameSize
-	}
-	f := make([]byte, n+int(length))
-	copy(f, pre[:n])
-	if _, err := io.ReadFull(r, f[n:]); err != nil {
-		if err == io.EOF {
-			err = io.ErrUnexpectedEOF
-		}
-		return nil, err
-	}
-	return f, nil
 }
 
 // Handshake parses the first client->server frame.

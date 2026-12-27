@@ -281,13 +281,8 @@ func readHello(r io.Reader, tailLen int) (ver int, nonce, tail []byte, err error
 	return v, b[6:38], b[38:], nil
 }
 
-// ClientHandshake runs the gateway side. epoch identifies the gateway's
-// cache (a new cache gets a new epoch).
-func ClientHandshake(c net.Conn, psk []byte, epoch [16]byte, timeout time.Duration) (Keys, error) {
-	return ClientHandshakeV(c, psk, epoch, timeout, Version)
-}
-
-// ClientHandshakeV is ClientHandshake offering at most tunnel version maxVer.
+// ClientHandshakeV runs the gateway side, offering at most tunnel version maxVer. epoch
+// identifies the gateway's cache (a new cache gets a new epoch).
 func ClientHandshakeV(c net.Conn, psk []byte, epoch [16]byte, timeout time.Duration, maxVer int) (Keys, error) {
 	c.SetDeadline(time.Now().Add(timeout))
 	defer c.SetDeadline(time.Time{})
