@@ -146,7 +146,7 @@ QUIC pays on lossy or narrow lines and when players arrive together. On a clean 
 - 1.4 times the CPU of TCP for both ends together in the lab, twice on the gateway on the real VPS (4% against 2% of a core with 4 players; 21% with 32), and up to 114 MiB (gateway) and 161 MiB (origin) with 32 players on a bad line, about 200 at the origin when all rejoin at once.
 - If the gateway is killed, Paper keeps its players until its own 30 s Keep Alive limit. One who rejoins earlier replaces the old session.
 - If the origin is gone and nothing answers in its place, players hang until their client gives up (30 s).
-- UDP blocked while players are on: they stand still for 10 to 12 s before they are disconnected and can rejoin over TCP (away 14 s in all, 32 players in the lab).
+- UDP blocked while players are on: they stand still for 10 to 12 s before they are disconnected and can rejoin over TCP (away 9 to 16 s in all, 8 to 32 players, lab and real WAN).
 - `apernet/quic-go` is a fork without tagged releases, see "Dependencies".
 - `known_max` entries on the origin are kept after the gateway evicted the object (up to 36 MiB; each costs one WANT when used). Older versions too.
 - `cache.max_bytes` of 32 MiB or less is refused with the default 8 MiB object limit (older versions too).

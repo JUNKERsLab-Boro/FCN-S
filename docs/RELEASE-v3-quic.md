@@ -61,7 +61,7 @@ Waiting times and what to watch: [QUIC.md](QUIC.md#introducing-it-staged-plan-fr
 
 ## Known limits
 
-- UDP blocked in the middle of play: players stand still for 9 to 14 s, are disconnected and rejoin over TCP. Running sessions never move between transports.
+- UDP blocked in the middle of play: players stand still, are disconnected and rejoin over TCP, 9 to 16 s away in all. Running sessions never move between transports.
 - One shared connection: if it breaks, all players rejoin at once.
 - The binaries made by the release workflow are built without libdeflate: changed chunks then use the simpler frame-level delta, which saves less. For the measured
   behaviour build with `-tags libdeflate` ([QUIC.md](QUIC.md#build)).
@@ -93,6 +93,6 @@ Waiting times and what to watch: [QUIC.md](QUIC.md#introducing-it-staged-plan-fr
 
 **切り戻し**: TCP へは gateway を `transport: tcp` にして再起動するだけです（`quic_connections` と `control_stream` を書いていれば消します）。RC1 へは **gateway が先**、次に origin。設定も元に戻します（古い版は新しいキーを拒否します）。
 
-**既知の制限**: プレイ中に UDP が遮断されると 9〜14 秒止まって切断され、TCP で入り直します。共有接続が切れると全員が同時に入り直します。リリース用ワークフローのバイナリは libdeflate なしのため、変わったチャンクの差分が小さくなりにくく、測定と同じ動作には `-tags libdeflate` でのビルドが必要です。`apernet/quic-go` は正式タグのないフォークです。
+**既知の制限**: プレイ中に UDP が遮断されると、止まって切断され、TCP で入り直すまで合わせて 9〜16 秒かかります。共有接続が切れると全員が同時に入り直します。リリース用ワークフローのバイナリは libdeflate なしのため、変わったチャンクの差分が小さくなりにくく、測定と同じ動作には `-tags libdeflate` でのビルドが必要です。`apernet/quic-go` は正式タグのないフォークです。
 
 **未実施**: 公式 Java クライアントでの確認、統合版プレイヤーの実ログイン、数日間の耐久運用（最長 4 時間 15 分・8 人）、第三者によるセキュリティ監査。
