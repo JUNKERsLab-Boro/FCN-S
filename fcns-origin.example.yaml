@@ -1,6 +1,8 @@
 # fcns-origin (home). Listens only on the WireGuard address.
 origin:
   listen: "10.77.0.2:17710"        # example WireGuard address
+  # quic_listen: "10.77.0.2:17710" # UDP, WireGuard address only; empty (default): TCP only. TCP always stays on.
+  # congestion: bbr                # or reno; for what this side sends over QUIC
   target_addr: "127.0.0.1:25565"   # Paper, bound to 127.0.0.1
   auth_key_file: "/etc/fcns/key"
   known_file: "/var/lib/fcns/known.fcsk"
@@ -10,3 +12,8 @@ origin:
   min_chunk: 256
   idle_timeout: 90s
   handshake_timeout: 10s
+  # tunnel v3 (next generation). All optional; the defaults are shown.
+  delta: true                      # send a changed chunk as the difference to its previous packet
+  lineage_bytes: 32MiB             # RAM for those previous packets (the most you can lose: deltas fall back to full packets)
+  delta_max_percent: 85            # a delta must be at most this share of the full packet
+  max_version: 0                   # 0: newest tunnel version; 2 pins the older protocol (rollback aid)

@@ -36,12 +36,16 @@ FCN-S gateway ══(FCN-S プロトコル、WireGuard 内)══> FCN-S origin 
 
 ## 制限と既知の問題
 
-- キャッシュするのはプロトコル 774 のプレイ状態の Chunk Data（0x2c）のみです。他の通信はそのまま通します。
+- キャッシュするのはプレイ状態の Chunk Data のみです（クライアントのプロトコル 764〜775）。他の通信はそのまま通します。
 - 暗号化された通信はキャッシュできません。origin は平文の Minecraft フレームを見る必要があるため、前段のプロキシで
   プレイヤーの暗号化を終端し、gateway-origin 間は WireGuard と認証付き FCN-S プロトコルで保護してください。
 - origin の待ち受けは、信頼できないネットワークに公開しないでください。
 - 統合版（Geyser/Floodgate）の経路は FCN-S の対象外です。
-- 本リリース候補は試験環境で検証済みですが、公開の本番サーバーでの稼働実績はまだありません。
+- gateway と origin の間は TCP が既定です。QUIC（BBR、共有接続 1 本、control stream）は `transport: quic` と書いたときだけ使います。
+  本番には未導入です。設定、監視、段階的移行、切り戻しは [docs/QUIC.md](docs/QUIC.md)（英語）、リリースノート案は
+  [docs/RELEASE-v3-quic.md](docs/RELEASE-v3-quic.md)（日本語あり）にあります。
+- v3 と QUIC は試験環境でのみ検証しています（合成プレイヤーと独立したクライアント実装）。QUIC 経由の公式 Java クライアント、
+  統合版の実ログイン、数日間の運転、第三者によるセキュリティ監査は未実施です。
 
 ## ライセンスと表記
 

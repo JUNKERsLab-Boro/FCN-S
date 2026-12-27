@@ -78,12 +78,47 @@ type Gateway struct {
 	QueueMax         Size          `yaml:"queue_max"`
 	IdleTimeout      time.Duration `yaml:"idle_timeout"`
 	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
+	MaxVersion       int           `yaml:"max_version"` // cap on the tunnel version (0: newest); 2 pins the older protocol
+	// Transport to the origin: tcp (default) or quic (UDP). QuicAddr is the origin's
+	// quic_listen (default: origin_addr, that is the same port number over UDP).
+	Transport string `yaml:"transport"`
+	QuicAddr  string `yaml:"quic_addr"`
+	// QuicConnections: n: all players share n QUIC connections (default 1); 0: one per player.
+	QuicConnections *int `yaml:"quic_connections"`
+	// ControlStream sends Keep Alives on their own prioritized stream (quic only; default true).
+	ControlStream *bool `yaml:"control_stream"`
+	// Congestion for what the gateway sends: bbr (default) or reno (quic only).
+	Congestion string `yaml:"congestion"`
+	// TCPFallback (default true): new sessions use TCP to origin_addr while QUIC fails;
+	// QuicTimeout is how long a session tries QUIC first (default 3s).
+	TCPFallback *bool         `yaml:"tcp_fallback"`
+	QuicTimeout time.Duration `yaml:"quic_timeout"`
+	// DownlinkRate paces each player's downstream to this many bytes per
+	// second and lets Keep Alives overtake queued bulk (default 0: off, e.g. 400KiB).
+	DownlinkRate  Size `yaml:"downlink_rate"`
+	DownlinkQueue Size `yaml:"downlink_queue"`
+	// DownlinkAuto adapts each player's rate to its line from measured round trips
+	// (downlink_rate is then the starting rate, default 100KiB); downlink_min and
+	// downlink_max bound it, downlink_total is shared among the players with bulk queued.
+	DownlinkAuto bool `yaml:"downlink_auto"`
+	// DownlinkAutoListen is a second address (e.g. 127.0.0.1:25588) whose connections are
+	// paced with downlink_auto while the main listener stays unpaced: route only the
+	// lines that need it there. Empty (default): none.
+	DownlinkAutoListen string `yaml:"downlink_auto_listen"`
+	DownlinkMin        Size   `yaml:"downlink_min"`
+	DownlinkMax        Size   `yaml:"downlink_max"`
+	DownlinkTotal      Size   `yaml:"downlink_total"`
+	// DownlinkMaxWait: queued data is worked off in about this long even when the
+	// controller wants a lower rate (default 0: off; a floor lets the queue on a slow line grow).
+	DownlinkMaxWait time.Duration `yaml:"downlink_max_wait"`
 }
 
 // Origin configures fcns-origin (home).
 type Origin struct {
 	Listen           string        `yaml:"listen"`      // the WireGuard address only
 	TargetAddr       string        `yaml:"target_addr"` // Paper, e.g. 127.0.0.1:25565
+	QuicListen       string        `yaml:"quic_listen"` // UDP address for gateways with transport: quic; empty (default): off
+	Congestion       string        `yaml:"congestion"`  // for what the origin sends over QUIC: bbr (default) or reno
 	AuthKeyFile      string        `yaml:"auth_key_file"`
 	KnownFile        string        `yaml:"known_file"` // what the gateway confirmed it cached
 	KnownMax         int           `yaml:"known_max"`
@@ -92,6 +127,14 @@ type Origin struct {
 	MinChunk         int           `yaml:"min_chunk"`
 	IdleTimeout      time.Duration `yaml:"idle_timeout"`
 	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
+	// Delta sends a changed chunk as the difference to the previous packet of
+	// the same chunk (default true). LineageBytes is the memory for those
+	// previous packets (default 32MiB); DeltaMaxPercent the largest delta, as a
+	// share of the full packet, worth sending (default 85).
+	Delta           *bool `yaml:"delta"`
+	LineageBytes    Size  `yaml:"lineage_bytes"`
+	DeltaMaxPercent int   `yaml:"delta_max_percent"`
+	MaxVersion      int   `yaml:"max_version"`
 }
 
 // File is the whole configuration file. A gateway uses cache + gateway, an
@@ -144,11 +187,44 @@ func Load(path string) (*File, error) {
 	if g := f.Gateway; g != nil && (g.Listen == "" || g.OriginAddr == "") {
 		return nil, fmt.Errorf("%s: gateway.listen and gateway.origin_addr are required", path)
 	}
+	if g := f.Gateway; g != nil {
+		if g.Transport != "" && g.Transport != "tcp" && g.Transport != "quic" {
+			return nil, fmt.Errorf("%s: gateway.transport must be tcp or quic", path)
+		}
+		if g.QuicConnections != nil && *g.QuicConnections < 0 {
+			return nil, fmt.Errorf("%s: gateway.quic_connections must not be negative", path)
+		}
+		if g.Transport != "quic" && (g.ControlStream != nil || g.QuicConnections != nil) {
+			return nil, fmt.Errorf("%s: control_stream and quic_connections need transport: quic", path)
+		}
+		if g.Transport == "quic" { // measured best, docs/experiments/F9A9.md
+			if g.QuicConnections == nil {
+				g.QuicConnections = new(int)
+				*g.QuicConnections = 1
+			}
+			if g.ControlStream == nil {
+				g.ControlStream = new(bool)
+				*g.ControlStream = true
+			}
+		}
+	}
 	if o := f.Origin; o != nil && (o.Listen == "" || o.TargetAddr == "") {
 		return nil, fmt.Errorf("%s: origin.listen and origin.target_addr are required", path)
 	}
 	if f.Cache.Store != "" && f.Cache.Store != "pack" && f.Cache.Store != "files" {
 		return nil, fmt.Errorf("%s: cache.store must be pack or files", path)
+	}
+	var cc []string
+	if f.Gateway != nil {
+		cc = append(cc, f.Gateway.Congestion)
+	}
+	if f.Origin != nil {
+		cc = append(cc, f.Origin.Congestion)
+	}
+	for _, c := range cc {
+		if c != "" && c != "bbr" && c != "reno" {
+			return nil, fmt.Errorf("%s: congestion must be bbr or reno", path)
+		}
 	}
 	return &f, nil
 }

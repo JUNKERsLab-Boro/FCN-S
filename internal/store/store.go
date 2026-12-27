@@ -27,6 +27,17 @@ import (
 	"time"
 )
 
+// Cache tiers reported by GetTier.
+const (
+	TierRAM  = 2
+	TierDisk = 3
+)
+
+// TierGetter is implemented by stores that can say where a hit came from.
+type TierGetter interface {
+	GetTier(k Key) ([]byte, int, error)
+}
+
 // Key is the SHA-256 of an object's content.
 type Key [32]byte
 
@@ -226,4 +237,9 @@ type Store interface {
 	// removes the ones that fail. It returns the numbers checked and removed.
 	Verify() (checked, removed int, err error)
 	Close() error
+}
+
+// KeyPutter is a Store that can skip hashing an object whose key was just verified.
+type KeyPutter interface {
+	PutKey(k Key, data []byte) (Key, error)
 }

@@ -1,0 +1,49 @@
+{
+ "ok": true,
+ "problems": [],
+ "gateway.rssKiB": [
+  59856,
+  55916,
+  61968
+ ],
+ "gateway.fd": [
+  19,
+  20,
+  21
+ ],
+ "gateway.cpu%": 6.38,
+ "origin.rssKiB": [
+  34543,
+  41450,
+  45440
+ ],
+ "origin.fd": [
+  16,
+  16,
+  17
+ ],
+ "origin.cpu%": 14.35,
+ "vps free MiB min": 249,
+ "packets": 81844000,
+ "gateway": {
+  "QuicSessions": 12,
+  "QuicDials": 1,
+  "RefHits": 1145420,
+  "RefMisses": 0,
+  "Datas": 4486,
+  "Deltas": 12627,
+  "PrioWrites": 119099,
+  "CacheDiskBytes": 90412119,
+  "Goroutines": null
+ },
+ "chat s p50 p99 max": [
+  0.094,
+  0.193,
+  7.961
+ ],
+ "chat lost": 0,
+ "ka gap max s": 8.3,
+ "chunks": 1160147,
+ "blocks": 421156,
+ "GB to players": 43.71
+}

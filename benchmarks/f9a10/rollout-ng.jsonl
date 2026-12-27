@@ -1,0 +1,13 @@
+{"step": "before: ng on both sides", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 0, "refs": 1888, "data": 290, "wants": 0}
+{"step": "introduce 1: origin new, configuration unchanged", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 0, "refs": 3666, "data": 233, "wants": 0, "stopped_s": 10.04}
+{"step": "introduce 2: gateway new, TCP", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 0, "refs": 2024, "data": 2, "wants": 0, "stopped_s": 10.04}
+{"step": "introduce 3: origin opens quic_listen", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 0, "refs": 3828, "data": 2, "wants": 0, "stopped_s": 10.05}
+{"step": "introduce 4: gateway transport: quic", "ok": true, "conns": 8, "quic": 8, "tcpInstead": 0, "refs": 2024, "data": 0, "wants": 0, "stopped_s": 10.06}
+{"step": "origin restarted on QUIC", "ok": true, "conns": 8, "quic": 8, "tcpInstead": 0, "refs": 3860, "data": 1, "wants": 0, "stopped_s": 10.04}
+{"step": "mistake: origin restarted without quic_listen", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 8, "refs": 3344, "data": 0, "wants": 0, "stopped_s": 10.04}
+{"step": "repaired", "ok": true, "conns": 8, "quic": 8, "tcpInstead": 0, "refs": 3839, "data": 3, "wants": 0, "stopped_s": 10.04}
+{"step": "roll back 1: gateway to TCP", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 0, "refs": 2024, "data": 2, "wants": 0, "stopped_s": 10.09}
+{"step": "roll back 2: gateway old build", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 0, "refs": 2024, "data": 4, "wants": 0, "stopped_s": 10.04}
+{"step": "roll back 3: origin old build", "ok": true, "conns": 8, "quic": 0, "tcpInstead": 0, "refs": 3850, "data": 3, "wants": 0, "stopped_s": 10.04}
+fcns-loadgen: sessions lost or data wrong
+{"ok": true, "restarts": 10, "sessions": 88, "lost": 80, "bad": {}, "join": {"max": 3960, "n": 88, "p50": 812, "p95": 3856, "p99": 3951}, "away": {"max": 4490, "n": 80, "p50": 1375, "p95": 4473, "p99": 4483}, "chunks": 47664, "kaGapMs": 1095}

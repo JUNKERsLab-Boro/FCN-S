@@ -48,8 +48,8 @@ lighting settles, so early revisits do not match; stable chunks match.
 
 ## Limits and known issues
 
-- Only play-state Chunk Data (0x2c) of protocol 774 is cached. Other
-  traffic is passed through.
+- Only play-state Chunk Data is cached, for client protocols 764 to 775
+  (`internal/mc`). Other traffic is passed through.
 - Encrypted streams cannot be cached: the FCN-S origin must see plain
   Minecraft frames, so the proxy in front must terminate player encryption,
   and the gateway-origin link must be protected (WireGuard, authenticated
@@ -57,9 +57,10 @@ lighting settles, so early revisits do not match; stable chunks match.
 - The gateway and origin must be reachable from each other; the origin's
   listener should not be exposed to untrusted networks.
 - Bedrock (Geyser/Floodgate) paths are not handled by FCN-S.
-- Production use: this release candidate has been exercised in test
-  environments; it has not yet been in service on a public production
-  server.
+- Production use: v3 and its QUIC transport have run in test environments
+  only, with synthetic players and an independent client library. Not yet done:
+  the original Java client over QUIC, a Bedrock login beside it, operation for days,
+  a security audit by a third party.
 
 ## Attribution
 
@@ -72,9 +73,10 @@ JUNKERsLab-Boro).
 | part | state |
 |---|---|
 | Phase 1: persistent content-addressed cache (pack files, limits, restart, corruption detection) | **implemented and tested** (`internal/store`) |
-| Phase 2: chunk awareness | partial: only play-state Chunk Data (0x2c) of protocol 774 is cached, keyed by SHA-256 of the whole frame (`internal/mc`) |
-| Phase 3: references from home, delivery from the VPS cache | **implemented and tested** (`internal/relay`, `internal/wire`, `cmd/fcns-gateway`, `cmd/fcns-origin`), tunnel protocol FCN-S v2 (S9M5: batched references and acknowledgements), **not compatible with FCN v2/v3/v4 or FCN-S v1** |
+| Phase 2: chunk awareness | partial: only play-state Chunk Data (protocols 764 to 775) is cached, keyed by SHA-256 of the whole frame (`internal/mc`) |
+| Phase 3: references from home, delivery from the VPS cache | **implemented and tested** (`internal/relay`, `internal/wire`, `cmd/fcns-gateway`, `cmd/fcns-origin`), tunnel protocol FCN-S v3 (deltas, short references: [docs/NEXTGEN.md](docs/NEXTGEN.md)); speaks v2 with a v1.0.0-rc1 peer, **not compatible with FCN v2/v3/v4 or FCN-S v1** |
 | Phase 4: prefetch with bandwidth and priority control | design only |
+| QUIC transport (optional, `transport: quic`; default is TCP) | **implemented and tested**, not in production: BBR, one shared connection, control stream. [Release notes (draft)](docs/RELEASE-v3-quic.md). Settings, monitoring, staged migration, rollback: [docs/QUIC.md](docs/QUIC.md) |
 | deployment and rollback | [docs/DEPLOY.md](docs/DEPLOY.md) (not yet performed) |
 | measurements | see "Measured results" above; synthetic relay benchmark vs FCN v4 on a Mac (`benchmarks/run-relay.sh`) |
 
@@ -156,8 +158,10 @@ refuses to start and stops the command when free space is low); see
 - `scripts/check-disk.sh`, `scripts/safe-test.sh`, `scripts/clean-tmp.sh`,
   `scripts/lib/disk.sh`: copied unchanged from FCN commit `15f3e5c`
   (same authors, MIT).
-- `go.sum` entries for `gopkg.in/yaml.v3 v3.0.1` (MIT / Apache-2.0), the only
-  dependency, taken from FCN's verified `go.sum`.
+- `go.sum` entries for `gopkg.in/yaml.v3 v3.0.1` (MIT / Apache-2.0), taken
+  from FCN's verified `go.sum`.
+- `internal/bbr`: copied from Hysteria 2 (MIT, `internal/bbr/LICENSE`). QUIC itself is
+  `github.com/apernet/quic-go`; see [docs/QUIC.md](docs/QUIC.md#dependencies).
 - No Go source was copied from FCN. The design reuses FCN's findings
   (B8X4, N7V4/A9R5 measurements) and the idea of references, not its code.
 

@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"fcns/internal/mc"
 	"fcns/internal/store"
+	"fcns/internal/transport"
 	"fcns/internal/wire"
 )
 
@@ -72,26 +74,89 @@ func chunkFields(x, z, version int) []byte {
 	return b
 }
 
+// chunkFieldsTail: a chunk whose body depends on (x, z) except for the last
+// bytes, which depend on version (like lighting at the end of a real packet).
+func chunkFieldsTail(x, z, version int) []byte {
+	r := rand.New(rand.NewSource(int64(x*1000003 + z*31)))
+	b := binary.BigEndian.AppendUint32(nil, uint32(x))
+	b = binary.BigEndian.AppendUint32(b, uint32(z))
+	body := make([]byte, 5000)
+	r.Read(body)
+	b = append(b, body...)
+	rt := rand.New(rand.NewSource(int64(version)*7919 + int64(x) + int64(z)*131))
+	tail := make([]byte, 600)
+	rt.Read(tail)
+	return append(b, tail...)
+}
+
+// chunkFieldsEarly: a 40 KB structured chunk where a few bytes near the start
+// depend on version (the compressed bytes then differ almost throughout).
+func chunkFieldsEarly(x, z, version int) []byte {
+	r := rand.New(rand.NewSource(int64(x*1000003 + z*31)))
+	b := binary.BigEndian.AppendUint32(nil, uint32(x))
+	b = binary.BigEndian.AppendUint32(b, uint32(z))
+	for i := 0; i < 40000; i++ {
+		b = append(b, byte(r.Intn(1+r.Intn(12))))
+	}
+	rv := rand.New(rand.NewSource(int64(version)*104729 + int64(x)*7 + int64(z)))
+	for i := 200; i < 230; i++ {
+		b[i] = byte(rv.Intn(256))
+	}
+	return b
+}
+
 // serverScript is what the fake Paper sends: login, configuration, play.
 type serverScript struct {
 	loginExtra  int // size of a large Login Success (properties)
 	configExtra int // size of a large configuration packet (registry data)
 	chunks      [][3]int
-	tail        []byte // raw bytes after play packets (garbage test)
+	tail        []byte        // raw bytes after play packets (garbage test)
+	delta       bool          // chunks are mostly incompressible with a version-dependent tail (delta tests)
+	keepalives  bool          // a play Keep Alive (774: 0x2b) after every chunk
+	pause       time.Duration // how long to wait before the after chunks (default 200 ms)
+	after       [][3]int      // chunks sent in the same connection 200 ms after the rest (STORED has arrived by then)
+	early       bool          // chunks differ between versions near the start, and are compressed like Paper does (libdeflate 6)
+}
+
+func (s serverScript) chunkBytes(list [][3]int) []byte {
+	var out []byte
+	for _, c := range list {
+		switch {
+		case s.early:
+			f, err := mc.Pack(append(varint(0x2c), chunkFieldsEarly(c[0], c[1], c[2])...))
+			if err != nil {
+				panic(err)
+			}
+			out = append(out, f...)
+		case s.delta:
+			out = append(out, packet(true, 0x2c, chunkFieldsTail(c[0], c[1], c[2]))...)
+		default:
+			out = append(out, packet(true, 0x2c, chunkFields(c[0], c[1], c[2]))...)
+		}
+		out = append(out, packet(true, 0x26, []byte("light/keepalive"))...)
+		if s.keepalives {
+			out = append(out, packet(true, 0x2b, binary.BigEndian.AppendUint64(nil, uint64(c[0]*1000+c[1])))...)
+		}
+	}
+	return out
+}
+
+// parts: what the server sends at once, and what it sends 200 ms later (the
+// chunks in after, then tail) on the same connection.
+func (s serverScript) parts() (first, second []byte) {
+	first = append(first, packet(false, 0x03, varint(256))...) // Set Compression
+	first = append(first, packet(true, 0x02, bytes.Repeat([]byte{'p'}, 40+s.loginExtra))...)
+	first = append(first, packet(true, 0x07, bytes.Repeat([]byte{'r'}, 100+s.configExtra))...) // registry data
+	first = append(first, packet(true, 0x03, nil)...)                                          // Finish Configuration
+	first = append(first, packet(true, 0x30, []byte("join game"))...)
+	first = append(first, s.chunkBytes(s.chunks)...)
+	second = append(s.chunkBytes(s.after), s.tail...)
+	return first, second
 }
 
 func (s serverScript) bytes() []byte {
-	var out []byte
-	out = append(out, packet(false, 0x03, varint(256))...) // Set Compression
-	out = append(out, packet(true, 0x02, bytes.Repeat([]byte{'p'}, 40+s.loginExtra))...)
-	out = append(out, packet(true, 0x07, bytes.Repeat([]byte{'r'}, 100+s.configExtra))...) // registry data
-	out = append(out, packet(true, 0x03, nil)...)                                          // Finish Configuration
-	out = append(out, packet(true, 0x30, []byte("join game"))...)
-	for _, c := range s.chunks {
-		out = append(out, packet(true, 0x2c, chunkFields(c[0], c[1], c[2]))...)
-		out = append(out, packet(true, 0x26, []byte("light/keepalive"))...)
-	}
-	return append(out, s.tail...)
+	a, b := s.parts()
+	return append(a, b...)
 }
 
 // fakeServer accepts connections; for each it reads the client's bytes into
@@ -100,6 +165,7 @@ type fakeServer struct {
 	ln     net.Listener
 	mu     sync.Mutex
 	script serverScript
+	pick   func(got []byte) serverScript // if set: by what the client sent first
 	got    [][]byte
 }
 
@@ -131,7 +197,20 @@ func newFakeServer(t *testing.T) *fakeServer {
 						break
 					}
 				}
-				c.Write(out)
+				s.mu.Lock()
+				sc := s.script
+				if s.pick != nil {
+					sc = s.pick(got)
+					out = sc.bytes()
+				}
+				s.mu.Unlock()
+				if first, second := sc.parts(); len(sc.after) > 0 { // keep the connection open and send more later
+					c.Write(first)
+					time.Sleep(max(sc.pause, 200*time.Millisecond))
+					c.Write(second)
+				} else {
+					c.Write(out)
+				}
 				c.(*net.TCPConn).CloseWrite()
 				rest, _ := io.ReadAll(c)
 				got = append(got, rest...)
@@ -149,16 +228,62 @@ func (s *fakeServer) setScript(sc serverScript) { s.mu.Lock(); s.script = sc; s.
 // ---------- harness ----------
 
 type rig struct {
-	t        *testing.T
-	srv      *fakeServer
-	origin   *Origin
-	originLn net.Listener
-	gw       *Gateway
-	gwLn     net.Listener
-	store    *store.Pack
-	cacheDir string
-	knownF   string
-	queueMax int // gateway QueueMax for the next startGateway
+	t            *testing.T
+	srv          *fakeServer
+	origin       *Origin
+	originLn     net.Listener
+	gw           *Gateway
+	gwLn         net.Listener
+	store        *store.Pack
+	cacheDir     string
+	knownF       string
+	queueMax     int // gateway QueueMax for the next startGateway
+	gwVer, orVer int // tunnel version caps for the next start (0: newest)
+	gwAuto       bool
+	gwPaced      net.Listener
+	gwRate       int64 // gateway DownlinkRate for the next startGateway
+	prio         bool  // use the priority connection (set before starting)
+	prioDelay    time.Duration
+	prioLn       net.Listener
+	quicServer   *transport.Server // used by startOrigin / startGateway if set
+	quicClient   *transport.Client
+}
+
+// twoTCP and wantsControl give the control stream its own TCP connection, so that
+// tests can cut either of the two.
+type twoTCP struct {
+	transport.TCP
+	ctl   string
+	delay time.Duration // before the control stream opens
+}
+
+type twoTCPConn struct {
+	net.Conn
+	d *twoTCP
+}
+
+func (d *twoTCP) Dial(hs func(net.Conn) error) (net.Conn, error) {
+	c, err := d.TCP.Dial(hs)
+	if err != nil {
+		return nil, err
+	}
+	return twoTCPConn{c, d}, nil
+}
+
+func (c twoTCPConn) OpenControl() (net.Conn, error) {
+	time.Sleep(c.d.delay)
+	return net.Dial("tcp", c.d.ctl)
+}
+
+type wantsControl struct{ net.Listener }
+
+type wantsControlConn struct{ net.Conn }
+
+func (wantsControlConn) WantsControl() bool { return true }
+
+func (l wantsControl) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	return wantsControlConn{c}, err
 }
 
 func storeCfg(dir string) store.Config {
@@ -188,7 +313,21 @@ func (r *rig) startOrigin() {
 		}
 	}
 	r.originLn = ln
-	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 1000)}
+	r.origin = &Origin{Target: r.srv.ln.Addr().String(), PSK: testPSK, Known: LoadKnown(r.knownF, 100000), MaxVersion: r.orVer}
+	if r.prio {
+		if r.prioLn, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			r.t.Fatal(err)
+		}
+		r.origin.ControlListener = r.prioLn
+		r.t.Cleanup(func() { r.prioLn.Close() })
+	}
+	if r.quicServer != nil {
+		r.origin.AltListener, r.origin.ControlListener = r.quicServer.Sessions(), r.quicServer.Control()
+	}
+	if r.prio {
+		go r.origin.Serve(wantsControl{ln})
+		return
+	}
 	go r.origin.Serve(ln)
 }
 
@@ -213,7 +352,13 @@ func (r *rig) startGateway() {
 		r.t.Fatal(err)
 	}
 	r.store, r.gwLn = st, ln
-	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax}
+	r.gw = &Gateway{OriginAddr: r.originLn.Addr().String(), PSK: testPSK, Store: st, Epoch: ep, QueueMax: r.queueMax, MaxVersion: r.gwVer, DownlinkRate: r.gwRate, DownlinkAuto: r.gwAuto, PacedListener: r.gwPaced}
+	if r.quicClient != nil {
+		r.gw.Dialer = r.quicClient
+	}
+	if r.prio {
+		r.gw.Dialer = &twoTCP{transport.TCP{Addr: r.originLn.Addr().String()}, r.prioLn.Addr().String(), r.prioDelay}
+	}
 	go r.gw.Serve(ln)
 }
 
@@ -235,7 +380,7 @@ func (r *rig) session(proto, next int, extra []byte) []byte {
 	defer c.Close()
 	c.Write(append(handshake(proto, next), extra...))
 	c.(*net.TCPConn).CloseWrite()
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	c.SetReadDeadline(time.Now().Add(40 * time.Second))
 	got, err := io.ReadAll(c)
 	if err != nil {
 		r.t.Fatalf("client read: %v", err)
@@ -392,7 +537,7 @@ func TestStatusAndOtherVersionsPassThrough(t *testing.T) {
 	r := newRig(t)
 	got := r.session(774, 1, nil) // status ping
 	r.mustExact(got)
-	got = r.session(773, 2, nil) // another protocol version
+	got = r.session(777, 2, nil) // a protocol version the tracker does not know (773 and others are supported since multi-version)
 	r.mustExact(got)
 	if r.origin.Stats.Datas.Load() != 0 || r.origin.Stats.PassthroughConns.Load() != 2 {
 		t.Fatalf("datas %d passthrough %d", r.origin.Stats.Datas.Load(), r.origin.Stats.PassthroughConns.Load())
