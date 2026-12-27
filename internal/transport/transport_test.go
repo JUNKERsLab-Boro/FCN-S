@@ -6,11 +6,13 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -346,6 +348,28 @@ func newCable(t *testing.T, server net.Addr) *cable {
 	return w
 }
 
+// deadPort is a TCP address that refuses connections until up is called. It stays bound all the
+// while: a port that was merely closed may be given to another test, and TCP would seem to work.
+func deadPort(t *testing.T) (addr string, up func()) {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", sa.(*syscall.SockaddrInet4).Port), func() {
+		if err := syscall.Listen(fd, 16); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // UDP is cut under a running session. While TCP works the session ends soon and the next one is
 // on TCP at once; while TCP is dead too it is an outage, and the session goes on afterwards.
 // oneway: only the way to the origin is cut, and the origin keeps repeating what nobody acknowledges.
@@ -360,18 +384,19 @@ func TestUDPCut(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { tl.Close() }()
+			defer tl.Close()
 			go echo(tl)
+			tcp, tcpUp := tl.Addr().String(), func() {}
+			if outage {
+				tcp, tcpUp = deadPort(t)
+			}
 			w := newCable(t, s.Addr())
-			c := client(t, ClientOptions{Addr: w.LocalAddr().String(), Conns: 1, Fallback: &TCP{Addr: tl.Addr().String()}})
+			c := client(t, ClientOptions{Addr: w.LocalAddr().String(), Conns: 1, Fallback: &TCP{Addr: tcp}})
 			x, err := c.Dial(echoHandshake)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer x.Close()
-			if outage {
-				tl.Close()
-			}
 			if w.oneWay = mode == "oneway"; w.oneWay {
 				go x.Write(make([]byte, 64<<20)) // keeps the origin sending
 				if _, err := io.ReadFull(x, make([]byte, 1<<20)); err != nil {
@@ -381,10 +406,7 @@ func TestUDPCut(t *testing.T) {
 			w.cut.Store(true)
 			if outage {
 				time.Sleep(2*quiet + 3*time.Second)
-				if tl, err = net.Listen("tcp", tl.Addr().String()); err != nil {
-					t.Fatal(err)
-				}
-				go echo(tl)
+				tcpUp()
 				w.cut.Store(false)
 				time.Sleep(quiet + 3*time.Second) // long enough for a wrong decision
 				if err := roundTrip(x, 1<<20); err != nil {
