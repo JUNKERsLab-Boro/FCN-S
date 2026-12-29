@@ -1,26 +1,76 @@
 name: Release
+# Every push and pull request builds and checks the binaries as they would be released
+# (workflow artifact "release"); only a version tag publishes them.
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  pull_request:
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    # the libdeflate of this Debian (1.23) is the one the traffic savings were measured with
+    container: golang:1.27.5-trixie
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build
+      - run: apt-get update -qq && apt-get install -y -qq libdeflate-dev
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: scripts/release-build.sh out
+      - name: Tools for the check
         run: |
-          mkdir -p out
-          for arch in amd64 arm64; do
-            for cmd in fcns-gateway fcns-origin; do
-              CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o out/$cmd-linux-$arch ./cmd/$cmd
-            done
-          done
-          (cd out && sha256sum * > SHA256SUMS)
+          go build -tags "libdeflate netgo osusergo" -ldflags "-linkmode external -extldflags -static" -o tools/ ./cmd/fcns-loadgen
+          CGO_ENABLED=0 go build -trimpath -o tools/nolib/ ./cmd/fcns-gateway ./cmd/fcns-origin
+      - uses: actions/upload-artifact@v4
+        with: {name: 'build-${{ matrix.arch }}', path: out}
+      - uses: actions/upload-artifact@v4
+        with: {name: 'tools-${{ matrix.arch }}', path: tools, retention-days: 7}
+      - run: go test -tags "libdeflate netgo osusergo" ./...
+  bundle:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'build-*', path: out, merge-multiple: true}
+      - run: cp LICENSE out/ && cd out && sha256sum * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS . && cat SHA256SUMS && ls -l
+      - uses: actions/upload-artifact@v4
+        with: {name: release, path: out}
+  check:
+    needs: bundle
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: release, path: out}
+      - uses: actions/download-artifact@v4
+        with: {name: 'tools-${{ matrix.arch }}', path: tools}
+      - run: cd out && sha256sum -c SHA256SUMS
+      - run: chmod +x out/fcns-* tools/fcns-loadgen tools/nolib/*
+      - name: No library needed (an image with nothing but busybox)
+        run: for b in gateway origin; do docker run --rm -v "$PWD/out:/o:ro" busybox:1.36 /o/fcns-$b-linux-${{ matrix.arch }} -h; done
+      - run: scripts/release-check.py out tools
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: release, path: out}
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
