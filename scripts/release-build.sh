@@ -12,11 +12,15 @@ for cmd in fcns-gateway fcns-origin; do
 done
 {
   echo "FCN-S is MIT licensed (LICENSE). Its release binaries contain the following software."
-  echo "They link the GNU C Library (LGPL 2.1 or later) statically: to relink with another version,"
-  echo "build from the source of the same tag with scripts/release-build.sh."
+  echo "They link the GNU C Library (LGPL 2.1 or later) statically. Its source is glibc-source.tar in the"
+  echo "same release; to relink with a changed version, build FCN-S from the source of the same tag with"
+  echo "scripts/release-build.sh. You may modify the binaries for your own use and reverse engineer them"
+  echo "to debug such modifications. Parts of libgcc are linked under the GCC Runtime Library Exception."
   put() { printf '\n==== %s ====\n\n' "$1"; shift; cat "$@"; }
   put "Go $(go env GOVERSION)" "$(go env GOROOT)/LICENSE"
-  put "BBR from Hysteria 2 (internal/bbr)" internal/bbr/LICENSE
+  put "BBR: Hysteria 2 (internal/bbr)" internal/bbr/LICENSE
+  put "BBR: Chromium QUIC, which Hysteria's is ported from" internal/bbr/LICENSE.chromium
+  put "BBR: parts from quic-go" internal/bbr/LICENSE.quic-go
   go list -deps -tags "$tags" -f '{{with .Module}}{{if .Version}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/fcns-gateway ./cmd/fcns-origin | sort -u |
     while IFS='|' read -r name dir; do
       set --

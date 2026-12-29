@@ -18,7 +18,7 @@ player - proxy (Velocity/Gate) - fcns-gateway === tunnel over WireGuard === fcns
   tunnel protocol (`internal/wire`: handshake, versions, DATA/REF/DELTA/WANT/STORED/ACK) are the same on TCP and QUIC.
 - A session is one bidirectional stream. Its first byte says what it is (session, session that wants a control
   stream, control stream). Everything that must stay in order is on that one stream.
-- `internal/bbr` is Hysteria 2's BBR controller (MIT, copied, see its `LICENSE`), on `apernet/quic-go`, a fork
+- `internal/bbr` is Hysteria 2's BBR controller, a port of Chromium's (copied; MIT and BSD-3-Clause, see [THIRD_PARTY.md](../THIRD_PARTY.md)), on `apernet/quic-go`, a fork
   of quic-go that lets a program replace the congestion controller. Upstream quic-go has no BBR.
 
 ### Control stream
@@ -156,7 +156,7 @@ QUIC pays on lossy or narrow lines and when players arrive together. On a clean 
 | Module | Licence | Why |
 |---|---|---|
 | `github.com/apernet/quic-go` v0.67.1-0.20261224231705-6f76cf5b5d74 | MIT | QUIC with replaceable congestion control; fork of `quic-go/quic-go` by the Hysteria authors |
-| `internal/bbr` (copied from Hysteria 2) | MIT, `internal/bbr/LICENSE` | BBR |
+| `internal/bbr` (copied from Hysteria 2, which ported it from Chromium) | MIT and BSD-3-Clause, `internal/bbr/LICENSE*` | BBR |
 | `github.com/refraction-networking/utls` (through the fork) | BSD-3-Clause | linked, not used: only for the fork's browser imitation, which FCN-S does not switch on |
 
 HTTP/3 (`http3`) is not imported, so advisories against it do not apply.
