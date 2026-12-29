@@ -32,13 +32,16 @@ corrupt bases, a hostile origin sending bad deltas and slots, concurrent session
 
 ## 2. Measured (isolated environment, Paper 1.21.11, compression 256, view distance 8, 329 chunks per join)
 
-| Case | RC1 (production) | next generation |
+One bot, single development builds of 2026-12-14; the number of runs was not recorded. "v1.0.0-rc1" is that version in the same test, **not a measurement in production**. Newer, repeated
+measurements with the release binaries, and what production really saves: [PERFORMANCE.md](PERFORMANCE.md).
+
+| Case | v1.0.0-rc1 | next generation |
 |---|---|---|
 | first join (cold) | -1.1 % (all DATA) | -1.1 % |
 | rejoin (warm) | 96.9 % | 96.9 % |
 | revisit on one connection | 98.7 % | **99.5 %** |
 | moving back and forth (8.9 MB) | 94.0 % | **99.3 %** |
-| after a Paper restart (every chunk's bytes changed) | -1.1 % | **95.6 % of the session, 99.6 % of the chunk bytes** |
+| after a Paper restart (every chunk's bytes changed) | -1.1 % | **95.6 % of the session, 99.6 % of the chunk bytes**; measured again on 2026-12-29: 77 to 83 % at the first restart a cache sees, 95 % at later ones, about 0 % for newly generated terrain |
 | after a block edit (`/fill`), rejoin | - | 96.7-96.9 %; the client sees exactly the edited blocks |
 
 The session figure includes about 42 KB per join of non-cacheable packets (login, registries, entities); the chunk-only figure

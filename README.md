@@ -28,23 +28,23 @@ Design (Japanese): [DESIGN.md](DESIGN.md).
   forwarding) sits in front of the gateway. Minecraft online-mode
   authentication is not disabled for players.
 
-## Measured results (test environment)
+## How much it saves
 
-Measured with a mineflayer bot on a single test Paper 1.21.11 (compression
-threshold 256), Gate with modern forwarding, a test gateway and origin; the
-same bot joins repeatedly. Numbers are the share of bytes not sent over the
-gateway-origin link, compared with the same Minecraft stream sent without
-references. They are from a small test world and one bot; treat them as
-indicative, not as a guarantee.
+Share of the bytes that did not have to cross the gateway-origin link, whole sessions. All conditions, every run and the reasons: **[docs/PERFORMANCE.md](docs/PERFORMANCE.md)**.
 
-| situation | result |
-|---|---|
-| first join (empty cache) | wire bytes 0.4-1.7% **above** the application bytes (frame headers, no references yet) |
-| revisit after the cache is warm (chunks unchanged) | 41-82% fewer bytes over the link across runs (e.g. 63.5%, 80.1%, and 82% for six sessions of three bots) |
-| first revisit after a Paper restart | 0 references: Paper re-sent changed chunk packets; references returned on the next visit (80.1%) |
+| Version | Where | Situation | Saved |
+|---|---|---|---|
+| **v1.0.0-rc1** | **production, real players** | first night / first two days | **about 14% / about 5%** |
+| v1 (references only) | test, bots | first join | -0.4 to -1.7% (more traffic) |
+| | | joining again | 41 to 86%; 97% in a small settled world |
+| | | first join after a Paper restart | about 0% |
+| v3 (deltas; on main, **never in production**) | test, one bot, release binaries, 3 to 6 runs | first join | -1.0 to -1.7% (more traffic) |
+| | | joining again, world at rest | 95 to 96% |
+| | | after a Paper restart: the first the cache sees / later ones | 77 to 83% / 95 to 96% (QUIC) |
+| | | after a Paper restart, area just generated | **-2 to 8%** |
+| | | flying around | 23 to 88% |
 
-Chunk packets of a freshly generated world change between joins while
-lighting settles, so early revisits do not match; stable chunks match.
+Do not expect the test figures in real use: bots come back to the same chunks, and most of the bytes of long real sessions are not chunks. Why production saves so little is only partly explained.
 
 ## Limits and known issues
 
@@ -57,7 +57,7 @@ lighting settles, so early revisits do not match; stable chunks match.
 - The gateway and origin must be reachable from each other; the origin's
   listener should not be exposed to untrusted networks.
 - Bedrock (Geyser/Floodgate) paths are not handled by FCN-S.
-- Production use: v3 and its QUIC transport have run in test environments
+- v3 and its QUIC transport have run in test environments
   only, with synthetic players and an independent client library. Not yet done:
   the original Java client over QUIC, a Bedrock login beside it, operation for days,
   a security audit by a third party.
@@ -77,8 +77,8 @@ JUNKERsLab-Boro).
 | Phase 3: references from home, delivery from the VPS cache | **implemented and tested** (`internal/relay`, `internal/wire`, `cmd/fcns-gateway`, `cmd/fcns-origin`), tunnel protocol FCN-S v3 (deltas, short references: [docs/NEXTGEN.md](docs/NEXTGEN.md)); speaks v2 with a v1.0.0-rc1 peer, **not compatible with FCN v2/v3/v4 or FCN-S v1** |
 | Phase 4: prefetch with bandwidth and priority control | design only |
 | QUIC transport (optional, `transport: quic`; default is TCP) | **implemented and tested**, not in production: BBR, one shared connection, control stream. [Release notes (draft)](docs/RELEASE-v3-quic.md). Settings, monitoring, staged migration, rollback: [docs/QUIC.md](docs/QUIC.md) |
-| deployment and rollback | [docs/DEPLOY.md](docs/DEPLOY.md) (not yet performed) |
-| measurements | see "Measured results" above; synthetic relay benchmark vs FCN v4 on a Mac (`benchmarks/run-relay.sh`) |
+| deployment and rollback | [docs/DEPLOY.md](docs/DEPLOY.md). v1.0.0-rc1 has been in production since 2026-12-11; later versions have not |
+| measurements | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
 ## The cache (Phase 1)
 
@@ -134,9 +134,20 @@ store's were served after readahead filled the page cache (64 MiB fits in
 RAM; caches larger than RAM are not measured yet):
 [benchmarks/STAGE_B_RESULTS.md](benchmarks/STAGE_B_RESULTS.md).
 
-Not measured: caches larger than the VPS's RAM, any Minecraft traffic
-([Stage C plan](benchmarks/STAGE_C_PLAN.md)).
+Not measured: caches larger than the VPS's RAM.
 Raw results: [benchmarks/results](benchmarks/results).
+
+## Install
+
+Releases have static binaries for linux/amd64 and linux/arm64; no library has to be installed. Download `fcns-gateway-linux-ARCH` (VPS), `fcns-origin-linux-ARCH` (home)
+and `SHA256SUMS` from the [releases](https://github.com/JUNKERsLab-Boro/FCN-S/releases), then:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS && chmod +x fcns-*-linux-*
+```
+
+Setting up: [docs/DEPLOY.md](docs/DEPLOY.md). The pre-releases up to v1.1.0-rc1 were built without libdeflate and save less on changed chunks.
+How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Build, test, run
 
@@ -149,22 +160,19 @@ bin/fcns-cache -c fcns.example.yaml verify     # read every object, drop corrupt
 scripts/safe-test.sh --class full -- bin/fcns-bench -bytes 256MiB -dump <recorded stream>
 ```
 
+This builds without libdeflate, which works but sends more for changed chunks; to build as the releases
+are, see [docs/QUIC.md](docs/QUIC.md#build).
+
 `scripts/safe-test.sh` runs a command under disk-space supervision (it
 refuses to start and stops the command when free space is low); see
 [scripts](scripts). Configuration: [fcns.example.yaml](fcns.example.yaml).
 
-## Origin of copied files
+## Own work and other people's
 
-- `scripts/check-disk.sh`, `scripts/safe-test.sh`, `scripts/clean-tmp.sh`,
-  `scripts/lib/disk.sh`: copied unchanged from FCN commit `15f3e5c`
-  (same authors, MIT).
-- `go.sum` entries for `gopkg.in/yaml.v3 v3.0.1` (MIT / Apache-2.0), taken
-  from FCN's verified `go.sum`.
-- `internal/bbr`: copied from Hysteria 2 (MIT, `internal/bbr/LICENSE`). QUIC itself is
-  `github.com/apernet/quic-go`; see [docs/QUIC.md](docs/QUIC.md#dependencies).
-- No Go source was copied from FCN. The design reuses FCN's findings
-  (B8X4, N7V4/A9R5 measurements) and the idea of references, not its code.
+FCN-S's own part is the caching: references, packet-level deltas, the tunnel protocol, the store, and how QUIC connections are laid out. **QUIC, BBR, TLS and compression are not**: QUIC is
+[quic-go](https://github.com/quic-go/quic-go) in the fork of the [Hysteria](https://github.com/apernet/hysteria) authors, `internal/bbr` is copied from Hysteria 2, whose BBR is a port of
+[Chromium's](https://github.com/google/quiche), and [libdeflate](https://github.com/ebiggers/libdeflate) compresses. Sources, licences and changes, file by file: [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
-MIT. Copyright (c) 2026 JUNKERsLab-Boro. Original project: FCN-S, https://github.com/JUNKERsLab-Boro/FCN-S. See [LICENSE](LICENSE).
+MIT. Copyright (c) 2026 JUNKERsLab-Boro. Original project: FCN-S, https://github.com/JUNKERsLab-Boro/FCN-S. See [LICENSE](LICENSE); parts by others: [THIRD_PARTY.md](THIRD_PARTY.md).
