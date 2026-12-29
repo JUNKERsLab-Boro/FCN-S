@@ -67,10 +67,10 @@ func run(path string) error {
 	if oc.Delta != nil && !*oc.Delta {
 		o.LineageBytes = -1
 	}
-	// AppIn: bytes read from the server; WireOut: bytes sent to the gateway
+	// AppIn: bytes read from the server (what was sent again after a WANT counts once); WireOut: bytes sent to the gateway
 	statsdump.Install(logger, func() any {
 		s := &o.Stats
-		m := map[string]uint64{"AppIn": s.RawBytes.Load() + s.RefBytes.Load() + s.DataBytes.Load() - wantBytes(s),
+		m := map[string]uint64{"AppIn": s.RawBytes.Load() + s.RefBytes.Load() + s.DataBytes.Load() + s.DeltaFrameBytes.Load() - s.WantBytes.Load(),
 			"WireOut": s.WireOut.Load(), "RawBytes": s.RawBytes.Load(), "Refs": s.Refs.Load(), "RefBytes": s.RefBytes.Load(),
 			"Datas": s.Datas.Load(), "DataBytes": s.DataBytes.Load(), "Wants": s.Wants.Load(), "Conns": s.Conns.Load(),
 			"Known": uint64(known.Len()), "Deltas": s.Deltas.Load(), "DeltaFrameBytes": s.DeltaFrameBytes.Load(),
@@ -125,4 +125,3 @@ func run(path string) error {
 
 // wantBytes: DATA resent for WANTs is counted in DataBytes but was read from
 // the server only once (as the REF).
-func wantBytes(s *relay.OriginStats) uint64 { return s.WantBytes.Load() }
