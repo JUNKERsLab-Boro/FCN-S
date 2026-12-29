@@ -65,6 +65,8 @@ Waiting times and what to watch: [QUIC.md](QUIC.md#introducing-it-staged-plan-fr
 
 - UDP blocked in the middle of play: players stand still, are disconnected and rejoin over TCP, 9 to 16 s away in all. Running sessions never move between transports.
 - One shared connection: if it breaks, all players rejoin at once.
+- Savings hold for test bots; v3 has not carried real players, and v1.0.0-rc1 saves only about 5 to 14% in production. After a Paper restart, terrain that was generated shortly before is sent in
+  full again ([PERFORMANCE.md](PERFORMANCE.md)).
 - Use release binaries on both sides. A gateway built without libdeflate (this includes the published v1.1.0-rc1 binaries) cannot use the deltas of an origin that has it: changed
   chunks are sent in full and `DeltaFails` rises until the gateway is updated too. No wrong data. From v1.0.0-rc1 this does not happen: it knows no deltas.
 - `apernet/quic-go` is a fork without tagged releases; [update policy](QUIC.md#dependencies).
@@ -96,6 +98,6 @@ Waiting times and what to watch: [QUIC.md](QUIC.md#introducing-it-staged-plan-fr
 
 **切り戻し**: TCP へは gateway を `transport: tcp` にして再起動するだけです（`quic_connections` と `control_stream` を書いていれば消します）。RC1 へは **gateway が先**、次に origin。設定も元に戻します（古い版は新しいキーを拒否します）。
 
-**既知の制限**: プレイ中に UDP が遮断されると、止まって切断され、TCP で入り直すまで合わせて 9〜16 秒かかります。共有接続が切れると全員が同時に入り直します。両側とも配布バイナリを使ってください。libdeflate なしの gateway（公開済みの v1.1.0-rc1 のバイナリを含む）は、libdeflate ありの origin の差分を復元できません。変わったチャンクは全体が送り直され、gateway を更新するまで `DeltaFails` が増えます（データは正しいままです）。v1.0.0-rc1 からの更新では起きません。`apernet/quic-go` は正式タグのないフォークです。
+**既知の制限**: プレイ中に UDP が遮断されると、止まって切断され、TCP で入り直すまで合わせて 9〜16 秒かかります。共有接続が切れると全員が同時に入り直します。削減率は試験用 Bot での値で、v3 に実プレイヤーの実績はなく、本番の v1.0.0-rc1 の削減は約 5〜14% です。Paper の再起動後、生成して間もない地形は全体が送り直されます（[PERFORMANCE.md](PERFORMANCE.md)）。両側とも配布バイナリを使ってください。libdeflate なしの gateway（公開済みの v1.1.0-rc1 のバイナリを含む）は、libdeflate ありの origin の差分を復元できません。変わったチャンクは全体が送り直され、gateway を更新するまで `DeltaFails` が増えます（データは正しいままです）。v1.0.0-rc1 からの更新では起きません。`apernet/quic-go` は正式タグのないフォークです。
 
 **未実施**: 公式 Java クライアントでの確認、統合版プレイヤーの実ログイン、数日間の耐久運用（最長 4 時間 15 分・8 人）、第三者によるセキュリティ監査。

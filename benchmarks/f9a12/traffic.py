@@ -2,7 +2,9 @@
 """Traffic between origin and gateway with a real Paper, per build and situation. Runs in the pod beside Paper (127.0.0.1:25610, offline mode,
 view distance 8, the bots <variant>0 are operators).
 
-  traffic.py DIST TOOLS OUT.jsonl [reps]    DIST, TOOLS as for scripts/release-check.py; restart Paper when it says so by killing java (it must come back by itself)
+  traffic.py DIST TOOLS OUT.jsonl [reps] [still]    DIST, TOOLS as for scripts/release-check.py; restart Paper when it says so by killing java (it must come back by itself)
+
+Default: join, move into new terrain, restart. still: nobody moves, Paper restarts after every second join, so from the second restart on every chunk was saved and loaded before.
 
 Each variant has its own origin, gateway and cache; all see the same world at nearly the same time. saved = 1 - bytes origin to gateway / bytes from Paper."""
 import json,os,re,signal,socket,subprocess,sys,tempfile,time
@@ -37,7 +39,11 @@ def step(name,rep,reach,secs):
         r['ok']=len(bot)==1 and not any(r['ended']) and not r['corrupt'] and not r['fails'] and r['chunks']>200; open(out,'a').write(json.dumps(r)+'\n'); print(json.dumps(r),flush=True)
 def restart(): print('RESTART-PAPER',flush=True); paper(False); paper(True)
 paper(True)
+still='still' in sys.argv
+if still: fresh(0)
 for rep in range(reps):
+    if still: step('join',rep,0,12); step('rejoin',rep,0,12); restart(); continue
     fresh(rep); step('first join',rep,0,12); step('rejoin',rep,0,12); step('move, new terrain',rep,160,20); step('move, again',rep,160,20); restart(); step('after a restart of Paper',rep,0,12); step('rejoin after that',rep,0,12)
+if still: step('join',reps,0,12)
 for x in P.values(): x.terminate(); x.wait(20)
 print('TRAFFIC-DONE')

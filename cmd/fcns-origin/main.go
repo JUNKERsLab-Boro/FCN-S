@@ -122,6 +122,3 @@ func run(path string) error {
 		}
 	}
 }
-
-// wantBytes: DATA resent for WANTs is counted in DataBytes but was read from
-// the server only once (as the REF).
