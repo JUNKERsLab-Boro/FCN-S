@@ -123,7 +123,7 @@ QUIC pays on lossy or narrow lines and when players arrive together. On a clean 
 
 | Item | Side | Healthy | Act when |
 |---|---|---|---|
-| `Corrupt`, `DeltaFails` | gateway | 0 | any increase: roll back |
+| `Corrupt`, `DeltaFails` | gateway | 0 | any increase: roll back (`DeltaFails` alone, right after updating one side: see "Build") |
 | `RefMisses` / `Wants` | gateway / origin | flat after warm-up | rising fast |
 | `QuicSessions` | gateway | grows with joins | does not grow: QUIC is not used |
 | `TcpFallbacks` | gateway | 0 | above 0: UDP does not get through; players play on, over TCP |
@@ -174,12 +174,17 @@ Update policy:
 
 ## Build
 
+Releases contain static linux/amd64 and linux/arm64 binaries with libdeflate inside; nothing has to be installed ([RELEASING.md](RELEASING.md)). The same by hand:
+
 ```
 apt-get install libdeflate-dev
 CGO_ENABLED=1 go build -tags "libdeflate netgo osusergo" -trimpath \
   -ldflags "-linkmode external -extldflags -static" ./cmd/fcns-origin ./cmd/fcns-gateway
 go test ./... && go test -tags libdeflate ./...
 ```
+
+Without the tag (`CGO_ENABLED=0 go build ./cmd/...`) everything works except packet-level deltas: a changed chunk costs far more. **Use the same kind of build on both sides.** A gateway
+without libdeflate cannot rebuild the deltas of an origin that has it: each is sent again in full and counted in `DeltaFails` and `Wants`. The players' data stays right.
 
 ## Introducing it: staged plan from TCP to QUIC
 

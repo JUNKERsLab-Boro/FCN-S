@@ -34,6 +34,18 @@ FCN-S gateway ══(FCN-S プロトコル、WireGuard 内)══> FCN-S origin 
 
 新しく生成されたワールドでは、照明が落ち着くまでチャンクの内容が参加ごとに変わるため、初期の再訪は一致しません。
 
+## インストール
+
+[Releases](https://github.com/JUNKERsLab-Boro/FCN-S/releases) に linux/amd64 と linux/arm64 の静的バイナリがあり、ライブラリの追加は不要です。
+`fcns-gateway-linux-ARCH`（VPS）、`fcns-origin-linux-ARCH`（自宅）、`SHA256SUMS` をダウンロードし、次を実行します。
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS && chmod +x fcns-*-linux-*
+```
+
+設置は [docs/DEPLOY.md](docs/DEPLOY.md)、リリースの作り方は [docs/RELEASING.md](docs/RELEASING.md)（英語）にあります。v1.1.0-rc1 までのバイナリは
+libdeflate なしのため、変わったチャンクの削減量が小さくなります。gateway と origin には同じ種類のビルドを使ってください。
+
 ## 制限と既知の問題
 
 - キャッシュするのはプレイ状態の Chunk Data のみです（クライアントのプロトコル 764〜775）。他の通信はそのまま通します。

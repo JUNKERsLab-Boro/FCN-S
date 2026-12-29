@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build the release binaries for this machine's architecture: static, with libdeflate inside.
-#   scripts/release-build.sh OUT        (Debian: apt-get install libdeflate-dev; CI uses golang:1.27.5-trixie)
-# OUT gets fcns-gateway-linux-ARCH, fcns-origin-linux-ARCH and THIRD-PARTY-LICENSES.txt.
+#   scripts/release-build.sh dist       (Debian: apt-get install libdeflate-dev; CI uses golang:1.27.5-trixie)
+# A directory git does not ignore would mark the binaries as built from modified sources.
+# It gets fcns-gateway-linux-ARCH, fcns-origin-linux-ARCH and THIRD-PARTY-LICENSES.txt.
 # The libdeflate version matters: packet deltas only work if level 6 compresses exactly as Paper does.
 set -eu
 out=$1; arch=$(go env GOARCH); tags="libdeflate netgo osusergo"; mkdir -p "$out"

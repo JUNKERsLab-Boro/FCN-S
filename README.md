@@ -138,6 +138,18 @@ Not measured: caches larger than the VPS's RAM, any Minecraft traffic
 ([Stage C plan](benchmarks/STAGE_C_PLAN.md)).
 Raw results: [benchmarks/results](benchmarks/results).
 
+## Install
+
+Releases have static binaries for linux/amd64 and linux/arm64; no library has to be installed. Download `fcns-gateway-linux-ARCH` (VPS), `fcns-origin-linux-ARCH` (home)
+and `SHA256SUMS` from the [releases](https://github.com/JUNKERsLab-Boro/FCN-S/releases), then:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS && chmod +x fcns-*-linux-*
+```
+
+Setting up: [docs/DEPLOY.md](docs/DEPLOY.md). The pre-releases up to v1.1.0-rc1 were built without libdeflate and save less on changed chunks.
+How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Build, test, run
 
 ```sh
@@ -148,6 +160,9 @@ bin/fcns-cache -c fcns.example.yaml stats      # open (restore) a cache and prin
 bin/fcns-cache -c fcns.example.yaml verify     # read every object, drop corrupt ones
 scripts/safe-test.sh --class full -- bin/fcns-bench -bytes 256MiB -dump <recorded stream>
 ```
+
+This builds without libdeflate, which works but sends more for changed chunks; to build as the releases
+are, see [docs/QUIC.md](docs/QUIC.md#build).
 
 `scripts/safe-test.sh` runs a command under disk-space supervision (it
 refuses to start and stops the command when free space is low); see

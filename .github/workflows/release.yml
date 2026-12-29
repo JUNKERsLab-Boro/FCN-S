@@ -22,15 +22,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: apt-get update -qq && apt-get install -y -qq libdeflate-dev
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: scripts/release-build.sh out
+      - run: scripts/release-build.sh dist
       - name: Tools for the check
         run: |
-          go build -tags "libdeflate netgo osusergo" -ldflags "-linkmode external -extldflags -static" -o tools/ ./cmd/fcns-loadgen
-          CGO_ENABLED=0 go build -trimpath -o tools/nolib/ ./cmd/fcns-gateway ./cmd/fcns-origin
+          go build -tags "libdeflate netgo osusergo" -ldflags "-linkmode external -extldflags -static" -o bin/tools/ ./cmd/fcns-loadgen
+          CGO_ENABLED=0 go build -trimpath -o bin/tools/nolib/ ./cmd/fcns-gateway ./cmd/fcns-origin
       - uses: actions/upload-artifact@v4
-        with: {name: 'build-${{ matrix.arch }}', path: out}
+        with: {name: 'build-${{ matrix.arch }}', path: dist}
       - uses: actions/upload-artifact@v4
-        with: {name: 'tools-${{ matrix.arch }}', path: tools, retention-days: 7}
+        with: {name: 'tools-${{ matrix.arch }}', path: bin/tools, retention-days: 7}
       - run: go test -tags "libdeflate netgo osusergo" ./...
   bundle:
     needs: build

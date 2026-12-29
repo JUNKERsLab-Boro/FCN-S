@@ -11,6 +11,8 @@ Numbers are medians of few runs with synthetic players; conditions and ranges in
 - **Tunnel v3** (already in the pre-release v1.1.0-rc1): a changed chunk travels as the difference to its previous version, repeated chunks as short references,
   client protocols 764 to 775. On TCP as well as on QUIC.
 - Go 1.27.5 and updated dependencies; `govulncheck` reports none.
+- **Binaries** for linux/amd64 and linux/arm64 are static and contain libdeflate: nothing has to be installed. They are about 13 to 16 MB (v1.1.0-rc1: 6 to 7 MB), because of QUIC, the C library
+  and debug information. `SHA256SUMS` and `THIRD-PARTY-LICENSES.txt` come with them.
 
 ## Architecture
 
@@ -63,8 +65,8 @@ Waiting times and what to watch: [QUIC.md](QUIC.md#introducing-it-staged-plan-fr
 
 - UDP blocked in the middle of play: players stand still, are disconnected and rejoin over TCP, 9 to 16 s away in all. Running sessions never move between transports.
 - One shared connection: if it breaks, all players rejoin at once.
-- The binaries made by the release workflow are built without libdeflate: changed chunks then use the simpler frame-level delta, which saves less. For the measured
-  behaviour build with `-tags libdeflate` ([QUIC.md](QUIC.md#build)).
+- Use release binaries on both sides. A gateway built without libdeflate (this includes the published v1.1.0-rc1 binaries) cannot use the deltas of an origin that has it: changed
+  chunks are sent in full and `DeltaFails` rises until the gateway is updated too. No wrong data. From v1.0.0-rc1 this does not happen: it knows no deltas.
 - `apernet/quic-go` is a fork without tagged releases; [update policy](QUIC.md#dependencies).
 - More in [QUIC.md](QUIC.md#known-issues).
 
@@ -84,6 +86,7 @@ Waiting times and what to watch: [QUIC.md](QUIC.md#introducing-it-staged-plan-fr
 - gateway と origin の間で QUIC を選べます（gateway に `transport: quic`、origin に `quic_listen`）。BBR、全員で共有する 1 本の接続、KeepAlive 用の優先 control stream、既存の事前共有鍵から作る鍵による TLS 1.3。**既定は TCP のままです。**
 - UDP が通らないときは TCP を使い、通るようになれば新しいセッションから QUIC に戻ります。
 - トンネル v3（v1.1.0-rc1 で公開済み）: 変わったチャンクは前の版との差分、繰り返しは短い参照で送ります。プロトコル 764〜775 に対応。TCP でも有効です。
+- 配布バイナリ（linux/amd64、linux/arm64）は libdeflate を含む静的リンクで、追加のインストールは不要です。大きさは約 13〜16 MB（v1.1.0-rc1 は 6〜7 MB）。`SHA256SUMS` と `THIRD-PARTY-LICENSES.txt` が付きます。
 
 **性能（TCP → QUIC）**: 損失 1%・8 人の KeepAlive p99 は 1289 → 52 ms（ラボ 3 回）。実 WAN 20 Mbit/s・空のキャッシュに 8 人同時参加で 7.8 → 1.5 秒、通信量 67 → 13 MB（2 回）。5 秒の瞬断で KeepAlive p99 は 16.5 → 8.4 秒（2 回）。Origin 異常終了からの復帰は 32 人で 9.0 → 4.5 秒（ラボ 3 回）。同時参加は TCP に最も不利な条件です。損失のない速い回線では利点がありません（549 → 589 ms）。
 
@@ -93,6 +96,6 @@ Waiting times and what to watch: [QUIC.md](QUIC.md#introducing-it-staged-plan-fr
 
 **切り戻し**: TCP へは gateway を `transport: tcp` にして再起動するだけです（`quic_connections` と `control_stream` を書いていれば消します）。RC1 へは **gateway が先**、次に origin。設定も元に戻します（古い版は新しいキーを拒否します）。
 
-**既知の制限**: プレイ中に UDP が遮断されると、止まって切断され、TCP で入り直すまで合わせて 9〜16 秒かかります。共有接続が切れると全員が同時に入り直します。リリース用ワークフローのバイナリは libdeflate なしのため、変わったチャンクの差分が小さくなりにくく、測定と同じ動作には `-tags libdeflate` でのビルドが必要です。`apernet/quic-go` は正式タグのないフォークです。
+**既知の制限**: プレイ中に UDP が遮断されると、止まって切断され、TCP で入り直すまで合わせて 9〜16 秒かかります。共有接続が切れると全員が同時に入り直します。両側とも配布バイナリを使ってください。libdeflate なしの gateway（公開済みの v1.1.0-rc1 のバイナリを含む）は、libdeflate ありの origin の差分を復元できません。変わったチャンクは全体が送り直され、gateway を更新するまで `DeltaFails` が増えます（データは正しいままです）。v1.0.0-rc1 からの更新では起きません。`apernet/quic-go` は正式タグのないフォークです。
 
 **未実施**: 公式 Java クライアントでの確認、統合版プレイヤーの実ログイン、数日間の耐久運用（最長 4 時間 15 分・8 人）、第三者によるセキュリティ監査。
