@@ -40,7 +40,7 @@ Share of the bytes that did not have to cross the gateway-origin link, whole ses
 | | | first join after a Paper restart | about 0% |
 | v3 (deltas; on main, **never in production**) | test, one bot, release binaries, 3 to 6 runs | first join | -1.0 to -1.7% (more traffic) |
 | | | joining again, world at rest | 95 to 96% |
-| | | after a Paper restart, area loaded from disk before | 95 to 96% (QUIC) |
+| | | after a Paper restart: the first the cache sees / later ones | 77 to 83% / 95 to 96% (QUIC) |
 | | | after a Paper restart, area just generated | **-2 to 8%** |
 | | | flying around | 23 to 88% |
 

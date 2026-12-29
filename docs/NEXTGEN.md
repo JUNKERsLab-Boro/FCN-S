@@ -41,7 +41,7 @@ measurements with the release binaries, and what production really saves: [PERFO
 | rejoin (warm) | 96.9 % | 96.9 % |
 | revisit on one connection | 98.7 % | **99.5 %** |
 | moving back and forth (8.9 MB) | 94.0 % | **99.3 %** |
-| after a Paper restart (every chunk's bytes changed) | -1.1 % | **95.6 % of the session, 99.6 % of the chunk bytes**; only if the area had been loaded from disk before, about 0 % for newly generated terrain (found 2026-12-29) |
+| after a Paper restart (every chunk's bytes changed) | -1.1 % | **95.6 % of the session, 99.6 % of the chunk bytes**; measured again on 2026-12-29: 77 to 83 % at the first restart a cache sees, 95 % at later ones, about 0 % for newly generated terrain |
 | after a block edit (`/fill`), rejoin | - | 96.7-96.9 %; the client sees exactly the edited blocks |
 
 The session figure includes about 42 KB per join of non-cacheable packets (login, registries, entities); the chunk-only figure
