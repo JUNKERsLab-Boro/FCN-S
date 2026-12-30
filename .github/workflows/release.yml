@@ -25,12 +25,17 @@ jobs:
       - run: apt-get update -qq && apt-get install -y -qq libdeflate-dev python3
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: scripts/release-build.sh dist
-      - name: Source of the C library that is linked in (LGPL)
+      - name: Sources to give along (the C library is LGPL and linked in, so users must be able to relink)
         if: matrix.arch == 'amd64'
         run: |
           sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && apt-get update -qq
-          mkdir /tmp/glibc && cd /tmp/glibc && apt-get source --download-only -qq "glibc=$(dpkg-query -W -f '${source:Version}' libc6-dev)"
-          ls -l && tar -cf "$GITHUB_WORKSPACE/dist/glibc-source.tar" glibc_*.dsc glibc_*.tar.*
+          for p in glibc:libc6-dev libdeflate:libdeflate-dev; do
+            s=${p%%:*}; mkdir "/tmp/$s" && cd "/tmp/$s" && apt-get source --download-only -qq "$s=$(dpkg-query -W -f '${source:Version}' "${p#*:}")"
+            ls -l && tar -cf "$GITHUB_WORKSPACE/dist/$s-source.tar" -- "$s"_*.dsc "$s"_*.tar.*
+          done
+          mkdir /tmp/own && cd /tmp/own && git -C "$GITHUB_WORKSPACE" archive --prefix=fcns-source/ HEAD | tar -x
+          (cd fcns-source && go mod vendor) && tar --sort=name --owner=0 --group=0 --mtime="@$(git -C "$GITHUB_WORKSPACE" show -s --format=%ct HEAD)" -czf "$GITHUB_WORKSPACE/dist/fcns-source.tar.gz" fcns-source
+          cd fcns-source && GOFLAGS=-mod=vendor GOPROXY=off go build -tags "libdeflate netgo osusergo" -ldflags "-linkmode external -extldflags -static" -o /tmp/relinked ./cmd/fcns-origin && /tmp/relinked -h
       - name: Without libdeflate (not released, but supported and checked in the same way)
         run: |
           for b in gateway origin; do CGO_ENABLED=0 go build -trimpath -o bin/nolibdeflate/fcns-$b-linux-${{ matrix.arch }} ./cmd/fcns-$b; done

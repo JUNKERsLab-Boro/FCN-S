@@ -32,7 +32,8 @@ GO_HEADER=re.compile(r'(Portions )?Copyright (\(c\) )?\d{4}(-\d{4})?,? The Go Au
 NOTICE=re.compile(r'copyright|©|public domain|permission (is hereby|to use)|redistribut|licensed under|SPDX-License|all rights reserved',re.I)
 # Words that say code came from elsewhere although no notice stands there. Each needs a decision in the register.
 HINT=re.compile(r'\b(derived|adapted|ported|translated|copied|taken|borrowed|converted|port|translation|copy)\b[^.]{0,30}\b(from|of)\b[^.]{0,80}(https?:|\.cc?\b|\.pl\b|\.go\b|C\+\+|\bC code|implementation|project|library|kernel|reference|musl|FreeBSD|glibc|snappy|OpenSSL|BoringSSL|Abseil|LLVM|Chromium|quic-go)'
- r'|cryptogams|fiat.crypto|unicode\.org|(OpenSSL|BoringSSL|Linux Kernel|musl|Abseil|LLVM|jemalloc|tcmalloc|Plan 9|Keccak-)[^.]{0,60}(code|implementation|comment|\.c\b)|(code|implementation)[^.]{0,20} (from|by) (OpenSSL|BoringSSL|Linux|musl|Abseil|LLVM|Intel)|based on (the )?(code|implementation|source|work)',re.I)
+ r'|cryptogams|fiat.crypto|unicode\.org|(OpenSSL|BoringSSL|Linux Kernel|musl|Abseil|LLVM|jemalloc|tcmalloc|Plan 9|Keccak-)[^.]{0,60}(code|implementation|comment|\.c\b)|(code|implementation)[^.]{0,20} (from|by) (OpenSSL|BoringSSL|Linux|musl|Abseil|LLVM|Intel)|based on (the )?(code|implementation|source|work|reference)'
+ r'|\b(adapted|ported|translated|lifted|borrowed)\b[^.]{0,40}\bfrom\b|\bcode\b[^.]{0,40}\bcopied from\b',re.I)
 def comments(src):
     src=re.sub(r'/\*(.*?)\*/',lambda m:'\n'.join('// '+x for x in m[1].split('\n')),src,flags=re.S); cur=[]
     for l in src.split('\n')+['']:
@@ -123,6 +124,7 @@ def collect(config,bindir,out,maps):
     print(f"{out}: {e['go']['version']} linux/{arch} {config}: {len(e['modules'])} modules, {len(e['stdlib']['files'])} standard library files, {len(e['notices'])} notices, {len(e['hints'])} hints, C: {', '.join(e['c']) or 'none'}")
 
 # --- check
+DECISIONS={'covered':'its notice is in the file anyway','included':'a text in licenses/ is added for it','absent':'not in the binaries (checked by symbol)','no-code':'names a fact, an idea or code of the same project','noted':'nothing to add, reason given','unresolved':'not known; blocks publishing'}
 def compare(evidence,reg,complete=True):
     """Problems, as text. complete: the evidence is all configurations, so entries nobody uses are stale."""
     bad=[]; used=collections.defaultdict(set)
@@ -171,6 +173,10 @@ def compare(evidence,reg,complete=True):
         for h,x in e['notices'].items():
             for f in x['files']:
                 if f in e['own'] and not f.startswith(dirs): bad.append(f'{f}: a notice of somebody else in our own code, not listed as vendored')
+    ids={m['id'] for m in reg['manual'] if m.get('text')}
+    for k,x in [*reg['hints'].items(),*((m['id'],m) for m in reg['manual'])]:
+        d=x.get('decision')
+        if d not in DECISIONS or not x.get('reason') or (d=='absent' and not x.get('symbols')) or (d=='included' and x.get('by',k) not in ids): bad.append(f'no valid decision: {k}: {d}')
     for m in reg['manual']:
         if not m.get('reviewed'): bad.append(f"not reviewed: manual: {m['id']}")
         if m.get('text') and (not os.path.exists(f"{ROOT}/{m['text']}") or filesha(f"{ROOT}/{m['text']}")!=m['sha256']): bad.append(f"licence text changed or missing: {m['id']}: {m['text']}")
@@ -220,9 +226,9 @@ def licences(e,reg):
         n=len(x['files'])-4; o.append('---- '+', '.join(x['files'][:4])+(f' and {n} more files' if n>0 else '')+'\n\n'+x['text'].strip('\n')+'\n')
     return '\n'.join(o)
 def info(e,reg):
-    r={k:e[k] for k in('config','commit','go','c')}; r['register']=digest(reg); r['binaries']={k:dict(v) for k,v in e['binaries'].items()}
+    r={k:e[k] for k in('config','commit','go','c','own')}; r['register']=digest(reg); r['binaries']={k:dict(v) for k,v in e['binaries'].items()}
     r['modules']=e['modules']; r['stdlib']=e['stdlib']; r['notices']={h:x['files'] for h,x in e['notices'].items()}; r['hints']={h:dict(files=x['files'],decision=reg['hints'][h]['decision']) for h,x in e['hints'].items()}
-    r['vendored']={n:v['files'] for n,v in reg['vendored'].items()}; r['sources']=sorted({reg['c'][n]['source'] for n in e['c'] if reg['c'][n].get('source')}); r['unresolved']=unresolved(reg)
+    r['vendored']={n:v['files'] for n,v in reg['vendored'].items()}; r['sources']=sorted({reg['c'][n]['source'] for n in e['c'] if reg['c'][n].get('source')}|({reg['relink']} if e['c'] else set())); r['unresolved']=unresolved(reg)
     return r
 def sbom(e,reg):
     from datetime import datetime,timezone
@@ -275,6 +281,12 @@ def dsc(path,source,version):
     need(re.search(rf'^Source: {re.escape(source)}$',s,re.M) and re.search(rf'^Version: {re.escape(version)}$',s,re.M),f'{path}: is not the source of {source} {version}')
     fs=re.findall(r'^ ([0-9a-f]{64}) (\d+) (\S+)$',s,re.M); need(any('.orig.' in f for *_,f in fs) and any('.debian.' in f for *_,f in fs),f'{path}: its .dsc lists no sources')
     for h,_,f in fs: need(f in have and sha(have[f])==h,f'{path}: {f} is missing or damaged')
+def gosource(path,b):
+    """The tar holds every file of ours and of the modules that was compiled, unchanged: what relinking with another C library needs."""
+    with tarfile.open(path) as t: have={m.name.split('/',1)[1]:sha(t.extractfile(m).read()) for m in t if m.isfile()}
+    want={**b['own'],**{f'vendor/{m}/{f}':h for m,x in b['modules'].items() for f,h in x['files'].items()}}
+    bad=[f for f,h in want.items() if have.get(f)!=h]+[f for f in('go.mod','go.sum','vendor/modules.txt','scripts/release-build.sh','LICENSE') if f not in have]
+    need(not bad,f'{path}: missing or different: {bad[:3]}')
 def verify(config,d,reg=None):
     reg=reg or register(); lines=[l.split('  ',1) for l in text(d+'/SHA256SUMS').splitlines()] if os.path.exists(d+'/SHA256SUMS') else []; need(lines,'SHA256SUMS is missing')
     need(sorted(f for _,f in lines)==sorted(f for f in os.listdir(d) if f!='SHA256SUMS'),'SHA256SUMS does not list exactly the files there are')
@@ -303,6 +315,10 @@ def verify(config,d,reg=None):
                 need(title in sec,f'{n}: licence text missing: {title}'); t=sec[title]; m=re.fullmatch(r'The same text as under "(.+)"\.',t.strip())
                 if m: need(m[1] in sec,f'{n}: licence text missing: {m[1]}'); t=sec[m[1]]
                 need(short(t)==known.get(h),f'{n}: licence text altered: {title}')
+            nm='\n'.join(l.split(None,2)[-1] for c in CMDS for l in run('go','tool','nm',f'{w}/{c}-linux-{arch}').split('\n') if l.strip()); need('main.main' in nm,f'{n}: no symbols to check')
+            for x in reg['hints'].values():
+                if x['decision']=='absent': need(not re.search(x['symbols'],nm),f"{n}: linked in after all: {x['where']} ({x['symbols']})")
+            if b['c']: need(os.path.exists(f"{d}/{reg['relink']}"),f"source missing: {reg['relink']}"); gosource(f"{d}/{reg['relink']}",b); expect.add(reg['relink'])
             S=reg['squashed']
             for f,h in reg['go']['texts'].items():
                 if f in b['stdlib']['texts']: demand(f'Go: {f}',h,S)

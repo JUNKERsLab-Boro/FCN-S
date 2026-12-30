@@ -70,6 +70,15 @@ for o in reg['obligations']: expect(f"notice {o['id']} missing",'notice missing:
 # sources, checksums, other files
 expect('no source of glibc','source missing',bundle(lambda d:os.remove(d+'/glibc-source.tar')))
 expect('source without the original archive','is missing or damaged',source(drop='.orig.'))
+expect('no source of our own to relink','source missing: fcns-source',bundle(lambda d:os.remove(d+'/fcns-source.tar.gz')))
+def ownsource(f):
+    def g(d):
+        p=d+'/fcns-source.tar.gz'
+        with tarfile.open(p) as t: fs={m.name.split('/',1)[1]:(t.extractfile(m).read(),0o644) for m in t if m.isfile()}
+        f(fs); L.pack(p,fs,0)
+    return bundle(g)
+expect('a module missing in our source','missing or different',ownsource(lambda fs:fs.pop('vendor/gopkg.in/yaml.v3/yaml.go')))
+expect('a file changed in our source','missing or different',ownsource(lambda fs:fs.update({'internal/bbr/pacer.go':(b'x',0o644)})))
 expect('source damaged','is missing or damaged',source(damage='.debian.'))
 expect('wrong checksum','checksum does not match',bundle(lambda d:open(d+'/glibc-source.tar','ab').write(b'x') and None,False))
 expect('no SHA256SUMS','SHA256SUMS is missing',bundle(lambda d:os.remove(d+'/SHA256SUMS'),False))
@@ -99,6 +108,12 @@ expect('a build missing','builds missing',changed(lambda e:e.pop()))
 expect('register entry nobody uses','in no build',edited(lambda r:r['modules'].update({'example.com/old':r['modules'][M]})))
 for k in('modules','notices','hints','c'): expect(f'{k}: entry not reviewed','not reviewed',edited(lambda r:next(iter(r[k].values())).update(reviewed=None)))
 expect('vendored code changed','vendored code changed',edited(lambda r:r['vendored']['bbr']['files'].update({'internal/bbr/pacer.go':'0'})))
+expect('a decision that is none','no valid decision',edited(lambda r:next(iter(r['hints'].values())).update(decision='fine')))
+def linked():
+    r=copy.deepcopy(reg); next(x for x in r['hints'].values() if x['decision']=='absent').update(symbols=r'main\.main'); L_digest=L.digest; L.digest=lambda _:L_digest(reg)
+    try: L.verify('release',good,r)
+    finally: L.digest=L_digest
+expect('code said to be absent is linked in','linked in after all',linked)
 # publishing
 def published(f): r=copy.deepcopy(reg); f(r); return lambda:L.gate(r)
 def approve(r): [x.update(decision='covered') for x in r['hints'].values()]; [x.update(decision='included') for x in r['manual']]; r['approval']={'by':'x','date':'x','register':L.digest(r)}

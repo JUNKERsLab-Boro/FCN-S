@@ -22,7 +22,7 @@ def run(gw,org,quic):
             p=subprocess.run([L,'-role','players','-connect','127.0.0.1:25587','-players','4','-secs','8','-lives','2'],capture_output=True,text=True,timeout=60)
             r=json.loads(p.stdout.splitlines()[-1]); g=stats('gateway'); o=stats('origin'); code=[]
             for n in('gateway','origin'): P[n].terminate(); code.append(P[n].wait(20))
-            return dict(joined=r['join']['n'],bad=r['bad'],quic=g.get('QuicSessions',0),refs=g['RefHits'],deltas=g['Deltas'],packetDeltas=g['PacketDeltas'],fails=g['DeltaFails'],corrupt=g['Corrupt'],
+            return dict(joined=r['join']['n'],bad=r['bad'],quic=g.get('QuicSessions',0),refs=g['RefHits'],deltas=g['Deltas'],packetDeltas=g['PacketDeltas'],sent=[o['Deltas'],o['PacketDeltas']],fails=g['DeltaFails'],corrupt=g['Corrupt'],
                 deltaIn=o['DeltaFrameBytes'],deltaOut=o['DeltaWireBytes'],saved=round(100-100*o['WireOut']/o['AppIn'],1),exit=code)
         except Exception:
             for n in P: print(f'--- {n}',open(f'{w}/{n}.log').read()[-1500:],file=sys.stderr)
@@ -33,6 +33,7 @@ ok=True
 for name,gw,org,quic in(('release, TCP',D,D,0),('release, QUIC',D,D,1),('without libdeflate, TCP',N,N,0),('without libdeflate, QUIC',N,N,1),('gateway without, origin release',N,D,0),('gateway release, origin without',D,N,0)):
     r=run(gw,org,quic); good=not r['bad'] and r['joined']==8 and not r['corrupt'] and r['exit']==[0,0] and r['refs']>0 and (r['quic']==8 if quic else r['quic']==0)
     if gw is org: good&=not r['fails'] and r['deltas']>0
-    good&=r['packetDeltas']==r['deltas']>0 if gw is D and org is D else r['packetDeltas']==0
+    # the gateway counts a packet delta when it is rebuilt, a delta when the player has it: a player leaving in between makes them differ
+    good&=r['packetDeltas']>=r['deltas']>0 and r['sent'][0]==r['sent'][1] if gw is D and org is D else r['packetDeltas']==0
     ok&=good; print('ok  ' if good else 'FAIL',name,json.dumps(r),flush=True)
 sys.exit(not ok)
