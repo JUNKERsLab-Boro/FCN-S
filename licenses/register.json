@@ -1,0 +1,1852 @@
+{
+ "about": "Reviewed by hand; scripts/licenses.py compares every build with it. How to change it: docs/LICENSING.md.",
+ "approval": null,
+ "configs": {
+  "release": {
+   "cgo": "1",
+   "tags": "libdeflate netgo osusergo"
+  },
+  "nolibdeflate": {
+   "cgo": "0",
+   "tags": ""
+  }
+ },
+ "go": {
+  "version": "go1.27.5",
+  "texts": {
+   "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+   "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+   "crypto/internal/boring/LICENSE": "56210f826b8f0fbac3160dfe55c97f4019eb6cdda3963b5a0eab8a8bdb62360e",
+   "vendor/golang.org/x/crypto/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+   "vendor/golang.org/x/crypto/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+   "vendor/golang.org/x/net/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+   "vendor/golang.org/x/net/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+   "vendor/golang.org/x/sys/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+   "vendor/golang.org/x/sys/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+   "vendor/golang.org/x/text/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+   "vendor/golang.org/x/text/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+  },
+  "license": "BSD-3-Clause, with an additional patent grant; parts under other notices, below",
+  "spdx": "BSD-3-Clause AND LicenseRef-Go-PATENTS",
+  "reviewed": {
+   "by": "Claude (F9A14), not a lawyer",
+   "date": "2026-12-30"
+  },
+  "builds": {
+   "LICENSE": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "PATENTS": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "crypto/internal/boring/LICENSE": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "vendor/golang.org/x/crypto/LICENSE": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "vendor/golang.org/x/crypto/PATENTS": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "vendor/golang.org/x/net/LICENSE": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "vendor/golang.org/x/net/PATENTS": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "vendor/golang.org/x/sys/LICENSE": [
+    "release/amd64",
+    "nolibdeflate/amd64"
+   ],
+   "vendor/golang.org/x/sys/PATENTS": [
+    "release/amd64",
+    "nolibdeflate/amd64"
+   ],
+   "vendor/golang.org/x/text/LICENSE": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ],
+   "vendor/golang.org/x/text/PATENTS": [
+    "release/amd64",
+    "release/arm64",
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64"
+   ]
+  }
+ },
+ "modules": {
+  "github.com/andybalholm/brotli": {
+   "version": "v1.3.0",
+   "license": "MIT",
+   "spdx": "MIT",
+   "texts": {
+    "LICENSE": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "github.com/apernet/quic-go": {
+   "version": "v0.67.1-0.20261224231705-6f76cf5b5d74",
+   "license": "MIT",
+   "spdx": "MIT",
+   "texts": {
+    "LICENSE": "77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "github.com/klauspost/compress": {
+   "version": "v1.21.0",
+   "license": "BSD-3-Clause; the file names Apache-2.0 and MIT for parts of the module",
+   "spdx": "BSD-3-Clause AND Apache-2.0 AND MIT",
+   "texts": {
+    "LICENSE": "0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf",
+    "internal/snapref/LICENSE": "f69f157b0be75da373605dbc8bbf142e8924ee82d8f44f11bcaf351335bf98cf",
+    "zstd/internal/xxhash/LICENSE.txt": "f566a9f97bacdaf00d9f21dd991e81dc11201c4e016c86b470799429a1c9a79c"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "github.com/refraction-networking/utls": {
+   "version": "v1.8.2",
+   "license": "BSD-3-Clause",
+   "spdx": "BSD-3-Clause",
+   "texts": {
+    "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+    "dicttls/LICENSE": "ac089a3cb515b32ba1c8c2b401646527f55815a9022013693d515f2e2e4fb6ec"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "golang.org/x/crypto": {
+   "version": "v0.62.0",
+   "license": "BSD-3-Clause, with an additional patent grant",
+   "spdx": "BSD-3-Clause AND LicenseRef-Go-PATENTS",
+   "texts": {
+    "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "golang.org/x/net": {
+   "version": "v0.65.0",
+   "license": "BSD-3-Clause, with an additional patent grant",
+   "spdx": "BSD-3-Clause AND LicenseRef-Go-PATENTS",
+   "texts": {
+    "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "golang.org/x/sys": {
+   "version": "v0.51.0",
+   "license": "BSD-3-Clause, with an additional patent grant",
+   "spdx": "BSD-3-Clause AND LicenseRef-Go-PATENTS",
+   "texts": {
+    "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "gopkg.in/yaml.v3": {
+   "version": "v3.0.1",
+   "license": "MIT and Apache-2.0",
+   "spdx": "MIT AND Apache-2.0",
+   "texts": {
+    "LICENSE": "d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b",
+    "NOTICE": "f6c2dd3a67b576eafb89b80200b8b1627230bf3821a0c14cb99a22ac19107d00"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  }
+ },
+ "c": {
+  "libc6-dev": {
+   "version": "2.41-12+deb13u6",
+   "license": "LGPL-2.1-or-later; parts under other notices, below",
+   "spdx": "LGPL-2.1-or-later AND LicenseRef-glibc-parts",
+   "source": "glibc-source.tar",
+   "texts": {
+    "GPL-2": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+    "GPL-3": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "LGPL-2": "cc535c21133c895b56b374c8a1dc1eb948d99003ed2b47372069456b62f42b24",
+    "LGPL-2.1": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+    "LGPL-3": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+    "copyright": "f5788886720a2605a946e81d571e6c8162b09f58d2e2ceb8d36e5768fccd850d"
+   },
+   "files": [
+    "crt1.o",
+    "crti.o",
+    "crtn.o",
+    "libc.a"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "source_reason": "LGPL 2.1 section 6: the source of the library itself"
+  },
+  "libdeflate-dev": {
+   "version": "1.23-2",
+   "license": "MIT",
+   "spdx": "MIT",
+   "source": "libdeflate-source.tar",
+   "texts": {
+    "copyright": "b08d3438a0eadaee3103fba087a3e0f639506388ed71e7e2dfbb3e3484e9742c"
+   },
+   "files": [
+    "libdeflate.a"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "source_reason": "not required by the MIT licence; given so that the binaries can be rebuilt completely"
+  },
+  "libgcc-14-dev": {
+   "version": "14.2.0-19",
+   "license": "GPL-3.0-or-later with the GCC Runtime Library Exception 3.1",
+   "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "source": null,
+   "texts": {
+    "Artistic": "dd90d4f42e4dcadf5a7c09eea0189d93c7b37ae560c91f0f6d5233ed3b9292a2",
+    "GFDL-1.2": "2652c22ba086f92e55ae4a9f9c890ad4766ffd7814a73d318e22a597edf857a4",
+    "GPL": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "GPL-3": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "LGPL": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+    "copyright": "20390f8a6f3b1e4d7cb45dd8652dabb259bbef688cbad839bcdb0b9ba7252f79"
+   },
+   "files": [
+    "crtbeginT.o",
+    "crtend.o",
+    "libgcc.a",
+    "libgcc_eh.a"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "source_reason": "The exception (section 1) allows conveying a work that combines the runtime library with independent modules under terms of your choice, if all target code came from eligible compilation processes. The code was compiled with Go and an unmodified GCC. The source is not given along."
+  }
+ },
+ "relink": "fcns-source.tar.gz",
+ "obligations": [
+  {
+   "id": "lgpl-static",
+   "component": "libc6-dev",
+   "notice": "The GNU C Library is linked into these binaries statically. It is covered by the GNU Lesser General\nPublic License 2.1 or later; the text is below. Its source is glibc-source.tar in the same release.\nTo use a changed version of it, build the binaries again: fcns-source.tar.gz in the same release has the\nsource of FCN-S and of all Go modules, scripts/release-build.sh is the build, libdeflate-source.tar the\nsource of libdeflate. You may modify the binaries for your own use and reverse engineer them to debug\nsuch modifications."
+  },
+  {
+   "id": "gcc-runtime",
+   "component": "libgcc-14-dev",
+   "notice": "Parts of libgcc are linked into these binaries under the GCC Runtime Library Exception 3.1; the text is below."
+  }
+ ],
+ "vendored": {
+  "bbr": {
+   "version": "Hysteria core/v2.14.1",
+   "dirs": [
+    "internal/bbr"
+   ],
+   "license": "MIT (Hysteria 2, quic-go) and BSD-3-Clause (Chromium)",
+   "spdx": "MIT AND BSD-3-Clause",
+   "texts": [
+    "internal/bbr/LICENSE",
+    "internal/bbr/LICENSE.chromium",
+    "internal/bbr/LICENSE.quic-go"
+   ],
+   "files": {
+    "internal/bbr/LICENSE": "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5",
+    "internal/bbr/LICENSE.chromium": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308",
+    "internal/bbr/LICENSE.quic-go": "77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e",
+    "internal/bbr/bandwidth.go": "88c1645d59e0ef379cee2f3b40f32c5f9a9b83a1973a70c2874c75112057145c",
+    "internal/bbr/bandwidth_sampler.go": "24b5f58849b8a36eb6db228c45b553df77ddff58add9eb41f68716a58d67037a",
+    "internal/bbr/bbr_sender.go": "c2729bdda5179c0f91e6bbaa2c92292496e350e8224b92cde30819abb94c5063",
+    "internal/bbr/bbr_sender_test.go": "330a9e5dd9e16ed6a9bb566ddd01ad1d5d6b95d6bc1f8b09d1a046d67a28f338",
+    "internal/bbr/clock.go": "189e4ad09b252e33505b67760d4e362ee34fb7b000bf69903e2747dec3bacaab",
+    "internal/bbr/doc.go": "c665030c3c3ff2fa822a4af9bfbf001dcf5498f43e85a63b5ec464b2d79d6962",
+    "internal/bbr/pacer.go": "956ebd4b986f1cb21a6e65d1b971fd93c92f43cb8f0d72ccdd254edd917c4199",
+    "internal/bbr/packet_number_indexed_queue.go": "459c3c70ac5dfcff6fed70cdd83dcb9f42413d257e04a13f94ec3e5d45d43946",
+    "internal/bbr/ringbuffer.go": "0a0ff11bd56a8c64a53db421b0d71560144c8690db7c726bc9fbc93465b0e589",
+    "internal/bbr/windowed_filter.go": "d58c9088b9e2bbea1fdc58f4195988c29ca71cd3f1db41df54fd816bc19086c1"
+   },
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  }
+ },
+ "notices": {
+  "00ef2b8b11c24273": {
+   "what": "github.com/andybalholm/brotli@v1.3.0/compress_fragment.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "0345d7aaf5f5bb1a": {
+   "what": "github.com/klauspost/compress@v1.21.0/zstd/decodeheader.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "0ad023a9a31c8a2e": {
+   "what": "github.com/refraction-networking/utls@v1.8.2/internal/quicvarint/protocol/protocol.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "15a035d120eb118c": {
+   "what": "github.com/klauspost/compress@v1.21.0/internal/snapref/decode_other.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "1749327125894eba": {
+   "what": "github.com/refraction-networking/utls@v1.8.2/u_common.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "190ea0d95378242b": {
+   "what": "github.com/klauspost/compress@v1.21.0/fse/bitreader.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "27465705f55cbe8c": {
+   "what": "github.com/klauspost/compress@v1.21.0/zstd/simple.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "3b9e885442a0ab7d": {
+   "what": "internal/bbr/packet_number_indexed_queue.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "407c59e535db0405": {
+   "what": "math/j0.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "4323af9048d2d104": {
+   "what": "math/acosh.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "4e403994abe84f8b": {
+   "what": "github.com/klauspost/compress@v1.21.0/zstd/matchlen.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "521b36172bd23467": {
+   "what": "math/jn.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "53a411eb31ffb92b": {
+   "what": "internal/bbr/bandwidth_sampler.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "542296f234d51054": {
+   "what": "math/log.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "5c016a86adaf3149": {
+   "what": "math/remainder.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "60998f17e6b47cc5": {
+   "what": "math/asinh.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "63d3cf64abd60d58": {
+   "what": "math/exp_amd64.s",
+   "builds": [
+    "nolibdeflate/amd64",
+    "release/amd64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "689c136d7ae777eb": {
+   "what": "crypto/internal/fips140/nistec/p256_ordinv.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "76532b006510bf8e": {
+   "what": "github.com/klauspost/compress@v1.21.0/internal/pool/bounded.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "83a8259326b90a13": {
+   "what": "github.com/klauspost/compress@v1.21.0/zstd/bitreader.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "8404be099b8790e5": {
+   "what": "crypto/internal/fips140/edwards25519/scalar.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "89205ceaa8ba8f21": {
+   "what": "github.com/klauspost/compress@v1.21.0/internal/snapref/decode.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "90db00f77983a059": {
+   "what": "github.com/refraction-networking/utls@v1.8.2/u_handshake_client.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "91b106dcdf233e0e": {
+   "what": "math/sqrt.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "91d219703608831c": {
+   "what": "math/atan.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "984ef010c35fb50b": {
+   "what": "gopkg.in/yaml.v3@v3.0.1/apic.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "a5842f6446800824": {
+   "what": "math/lgamma.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "a77c540afecfe8c3": {
+   "what": "math/tanh.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "a7a9e6049df4c92e": {
+   "what": "math/exp.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "a81644c5248ff2fc": {
+   "what": "github.com/andybalholm/brotli@v1.3.0/bitwriter.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b018a65b311d80a6": {
+   "what": "math/log1p.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b6b964794a386d64": {
+   "what": "github.com/andybalholm/brotli@v1.3.0/constants.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b6edc273a4d8b470": {
+   "what": "math/erf.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b7b75dda50bd9c93": {
+   "what": "github.com/refraction-networking/utls@v1.8.2/u_quic.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b82e9b02c8dd11cb": {
+   "what": "math/j1.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b977ba40f990d606": {
+   "what": "runtime/memmove_amd64.s",
+   "builds": [
+    "nolibdeflate/amd64",
+    "release/amd64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "bdd3344e3f21e9bc": {
+   "what": "internal/bbr/windowed_filter.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "be7189a78a475ac3": {
+   "what": "math/expm1.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "bfcab5165ed18da1": {
+   "what": "math/atanh.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "c3b53ac9eec9f967": {
+   "what": "math/cbrt.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "d314bd5e1b0161b9": {
+   "what": "math/gamma.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "d58935f1f1327255": {
+   "what": "math/tan.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "d6ab6fcfb94e1e5e": {
+   "what": "github.com/andybalholm/brotli@v1.3.0/metablock.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "d72f1034708e392e": {
+   "what": "crypto/internal/fips140/aes/aes_generic.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "df150bd5e2a61bde": {
+   "what": "math/sin.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "e67c45976b13289d": {
+   "what": "github.com/andybalholm/brotli@v1.3.0/hash_composite.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "f00b4dd35a86bc3d": {
+   "what": "github.com/andybalholm/brotli@v1.3.0/params.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "f401192e99b0394c": {
+   "what": "github.com/andybalholm/brotli@v1.3.0/backward_references.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "fb633fce791498c1": {
+   "what": "gopkg.in/yaml.v3@v3.0.1/decode.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "fbb63a4e0f9fb8c3": {
+   "what": "github.com/refraction-networking/utls@v1.8.2/u_prng.go",
+   "builds": [
+    "nolibdeflate/amd64",
+    "nolibdeflate/arm64",
+    "release/amd64",
+    "release/arm64"
+   ],
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  }
+ },
+ "hints": {
+  "0296413de821726c": {
+   "where": "github.com/andybalholm/brotli@v1.3.0/decode.go",
+   "says": "Apply copy of LZ77 back-reference, or static dictionary reference if the distance is larger than the max LZ77 distance",
+   "decision": "no-code",
+   "reason": "Ordinary words, no origin.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "0534149238bfbc94": {
+   "where": "log/slog/json_handler.go",
+   "says": "Copied from encoding/json/tables.go. safeSet holds the value true if the ASCII character with the given array position can be represented inside a JSON string w",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "08fb794ac043aa68": {
+   "where": "github.com/refraction-networking/utls@v1.8.2/cache.go",
+   "says": "certCache implements an intern table for reference counted x509.Certificates, implemented in a similar fashion to BoringSSL's CRYPTO_BUFFER_POOL. This allows fo",
+   "decision": "no-code",
+   "reason": "Names BoringSSL as a reference for the idea.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "0bdf639bb9317d37": {
+   "where": "crypto/internal/fips140/rsa/keygen.go",
+   "says": "iterations is the number of Miller-Rabin rounds, each with a randomly-selected base. The worst case false positive rate for a single iteration is 1/4 per https:",
+   "decision": "no-code",
+   "reason": "Refers to a formula and its explanation in BoringSSL.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "0c140d8a7f5a1c1c": {
+   "where": "github.com/refraction-networking/utls@v1.8.2/u_conn.go",
+   "says": "This is mostly borrowed from establishKeys()",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "0fb441e1c622fcd8": {
+   "where": "vendor/golang.org/x/text/unicode/bidi/bidi.go",
+   "says": "Package bidi contains functionality for bidirectional text support. See https://www.unicode.org/reports/tr9. NOTE: UNDER CONSTRUCTION. This API may change in ba",
+   "decision": "included",
+   "reason": "Port of the Unicode reference implementation and data; the terms of unicode.org put /Public/PROGRAMS/ under the Unicode licence.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "166e93720b061c16": {
+   "where": "github.com/apernet/quic-go@v0.67.1-0.20261224231705-6f76cf5b5d74/internal/udp/conn_linux.go",
+   "says": "kernelVersion returns major and minor kernel version numbers, parsed from the syscall.Uname's Release field, or 0, 0 if the version can't be obtained or parsed.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "184399f606adc52b": {
+   "where": "runtime/rwmutex.go",
+   "says": "This is a copy of sync/rwmutex.go rewritten to work in the runtime.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "1861cde3fc873895": {
+   "where": "crypto/internal/fips140/sha3/keccakf.go",
+   "says": "Implementation translated from Keccak-inplace.c in the keccak reference code.",
+   "decision": "covered",
+   "reason": "Keccak-inplace.c of the Keccak team is dedicated to the public domain (CC0); read in the copy of SUPERCOP.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "2425e54588bb664f": {
+   "where": "github.com/andybalholm/brotli@v1.3.0/matchfinder/m0.go",
+   "says": "Copied from the C++ snappy implementation: Heuristic match skipping: If 32 bytes are scanned with no matches found, start looking only at every other byte. If 3",
+   "decision": "included",
+   "reason": "Copied from the C++ Snappy.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "snappy"
+  },
+  "2d30594cce855b19": {
+   "where": "runtime/softfloat64.go",
+   "says": "64x64 -> 128 multiply. adapted from hacker's delight.",
+   "decision": "absent",
+   "reason": "From the book Hacker's Delight; only for processors without floating point.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "symbols": "runtime\\.(mullu|divlu|fadd64|fmul64)$"
+  },
+  "352d58130a01a83b": {
+   "where": "crypto/internal/fips140/sha512/sha512block_arm64.s",
+   "says": "Based on the Linux Kernel with the following comment: Algorithm based on https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=fb87127bc",
+   "decision": "covered",
+   "reason": "\"Based on the Linux Kernel\" (arch/arm64/crypto/sha512-ce-core.S, Copyright Linaro, GPL-2.0). Go's commit 4381c61c58315dbdb8004bf56e54a5d2aa5d0498 (CL 180257) says \"Contributed under the Go License with permission of Linaro\"; the author of the kernel file, Ard Biesheuvel, is among its reviewers. So Go's LICENSE applies. That the permission was given is taken from there, not checked further.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "38c1c5824e96f0a8": {
+   "where": "crypto/internal/fips140/nistec/fiat/p256_fiat64.go",
+   "says": "Code generated by Fiat Cryptography. DO NOT EDIT. Autogenerated: word_by_word_montgomery --lang Go --no-wide-int --cmovznz-by-mul --relax-primitive-carry-to-bit",
+   "decision": "covered",
+   "reason": "fiat-crypto: notices in edwards25519/scalar.go and nistec/p256_ordinv.go.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "3b0ac032ff815edc": {
+   "where": "runtime/mprof.go",
+   "says": "Malloc profiling. Patterned after tcmalloc's algorithms; shorter code.",
+   "decision": "no-code",
+   "reason": "\"Patterned after\" the algorithms of tcmalloc, no code named.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "3d8eee0ef42c4d54": {
+   "where": "runtime/mgcscavenge.go",
+   "says": "The technique used it here is derived from https://graphics.stanford.edu/~seander/bithacks.html#ZeroInWord and extended for more than just bytes (like nibbles a",
+   "decision": "no-code",
+   "reason": "A technique; the page says its snippets are in the public domain.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "43c8a75f9ee73157": {
+   "where": "crypto/x509/pem_decrypt.go",
+   "says": "rfc1423Algos holds a slice of the possible ways to encrypt a PEM block. The ivSize numbers were taken from the OpenSSL source.",
+   "decision": "absent",
+   "reason": "PEM decryption, described as derived from OpenSSL. FCN-S does not use it.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "symbols": "crypto/x509\\.(Decrypt|Encrypt|IsEncrypted)PEMBlock"
+  },
+  "442f0217b55bc71e": {
+   "where": "github.com/apernet/quic-go@v0.67.1-0.20261224231705-6f76cf5b5d74/internal/handshake/cipher_suite.go",
+   "says": "These cipher suite implementations are copied from the standard library crypto/tls package.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "4b6694b7b7b5c45a": {
+   "where": "vendor/golang.org/x/text/unicode/bidi/bracket.go",
+   "says": "This file contains a port of the reference implementation of the Bidi Parentheses Algorithm: https://www.unicode.org/Public/PROGRAMS/BidiReferenceJava/BidiPBARe",
+   "decision": "included",
+   "reason": "Port of the Unicode reference implementation and data; the terms of unicode.org put /Public/PROGRAMS/ under the Unicode licence.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "4bf2bca6c2c18dc2": {
+   "where": "log/slog/json_handler.go",
+   "says": "Adapted from time.Time.MarshalJSON to avoid allocation.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "5265f69b9a995504": {
+   "where": "crypto/internal/fips140/nistec/p224_sqrt.go",
+   "says": "Since p = 1 mod 4, we can't use the exponentiation by (p + 1) / 4 like for the other primes. Instead, implement a variation of Tonelli–Shanks. The constant-time",
+   "decision": "included",
+   "reason": "Adapted from ecGFp5 by Thomas Pornin (MIT).",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "ecgfp5"
+  },
+  "55a60a395cbcc29a": {
+   "where": "github.com/refraction-networking/utls@v1.8.2/u_tls_extensions.go",
+   "says": "Copied from BoringSSL https://boringssl.googlesource.com/boringssl.git/%2B/chromium-stable/ssl/extensions.cc#2465 Total extension_data length",
+   "decision": "included",
+   "reason": "A few lines after BoringSSL; the licence of BoringSSL at the commit named there.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "boringssl"
+  },
+  "5af40bee2685fd85": {
+   "where": "crypto/internal/fips140/nistec/fiat/p521_fiat64.go",
+   "says": "Code generated by Fiat Cryptography. DO NOT EDIT. Autogenerated: word_by_word_montgomery --lang Go --no-wide-int --cmovznz-by-mul --relax-primitive-carry-to-bit",
+   "decision": "covered",
+   "reason": "fiat-crypto: notices in edwards25519/scalar.go and nistec/p256_ordinv.go.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "66006f71a26bfa0a": {
+   "where": "crypto/internal/fips140/edwards25519/scalar_fiat.go",
+   "says": "Code generated by Fiat Cryptography. DO NOT EDIT. Autogenerated: word_by_word_montgomery --lang Go --cmovznz-by-mul --relax-primitive-carry-to-bitwidth 32,64 --",
+   "decision": "covered",
+   "reason": "fiat-crypto: notice in edwards25519/scalar.go.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "68ee4c9e64b14829": {
+   "where": "log/slog/handler.go",
+   "says": "If it panics with a nil pointer, the most likely cases are an encoding.TextMarshaler or error fails to guard against nil, in which case \"<nil>\" seems to be the ",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "7008287c5f1b6ca5": {
+   "where": "github.com/klauspost/compress@v1.21.0/huff0/decompress_asm.go",
+   "says": "The asm writes nSyms bytes per stream per iteration and only re-checks its bounds between batches of iterations (the batch size is derived from limit in _genera",
+   "decision": "no-code",
+   "reason": "Ordinary words, no origin.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "73fa022a9daf7c9a": {
+   "where": "net/http/internal/http2/ciphers.go",
+   "says": "A list of the possible cipher suite ids. Taken from https://www.iana.org/assignments/tls-parameters/tls-parameters.txt",
+   "decision": "no-code",
+   "reason": "Numbers of the IANA registry.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "7e6928a55258f8f3": {
+   "where": "vendor/golang.org/x/text/unicode/norm/composition.go",
+   "says": "combineHangul algorithmically combines Jamo character components into Hangul. See https://unicode.org/reports/tr15/#Hangul for details on combining Hangul.",
+   "decision": "included",
+   "reason": "Unicode algorithm and data.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "80c2a85514ad5520": {
+   "where": "github.com/apernet/quic-go@v0.67.1-0.20261224231705-6f76cf5b5d74/internal/protocol/packet_number.go",
+   "says": "DecodePacketNumber calculates the packet number based its length and the last seen packet number This function is taken from https://www.rfc-editor.org/rfc/rfc9",
+   "decision": "included",
+   "reason": "Sample code of RFC 9000.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "ietf-trust"
+  },
+  "8143ce1b0c63571a": {
+   "where": "github.com/refraction-networking/utls@v1.8.2/u_conn.go",
+   "says": "This function is mostly copied from https://github.com/refraction-networking/utls/blob/e430876b1d82fdf582efc57f3992d448e7ab3d8a/ech.go#L408",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "815f4f858a88033c": {
+   "where": "github.com/andybalholm/brotli@v1.3.0/compress_fragment.go",
+   "says": "Function for fast encoding of an input fragment, independently from the input history. This function uses one-pass processing: when we find a backward match, we",
+   "decision": "included",
+   "reason": "Adapted from the C++ Snappy.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "snappy"
+  },
+  "888bfd6c9c16ca06": {
+   "where": "crypto/internal/fips140/nistec/fiat/p384_fiat64.go",
+   "says": "Code generated by Fiat Cryptography. DO NOT EDIT. Autogenerated: word_by_word_montgomery --lang Go --no-wide-int --cmovznz-by-mul --relax-primitive-carry-to-bit",
+   "decision": "covered",
+   "reason": "fiat-crypto: notices in edwards25519/scalar.go and nistec/p256_ordinv.go.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "8d9389dfc3d6af50": {
+   "where": "github.com/refraction-networking/utls@v1.8.2/cache.go",
+   "says": "newCert returns a x509.Certificate parsed from der. If there is already a copy of the certificate in the cache, a reference to the existing certificate will be ",
+   "decision": "no-code",
+   "reason": "Ordinary words, no origin.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "8e498aa4eab77498": {
+   "where": "vendor/golang.org/x/text/unicode/bidi/core.go",
+   "says": "This implementation is a port based on the reference implementation found at: https://www.unicode.org/Public/PROGRAMS/BidiReferenceJava/ described in Unicode Bi",
+   "decision": "included",
+   "reason": "Port of the Unicode reference implementation and data; the terms of unicode.org put /Public/PROGRAMS/ under the Unicode licence.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "8f882358fc4c5bff": {
+   "where": "log/slog/internal/buffer/buffer.go",
+   "says": "Buffer is a byte buffer. This implementation is adapted from the unexported type buffer in go/src/fmt/print.go.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "9288e61093038ea3": {
+   "where": "vendor/golang.org/x/text/unicode/norm/composition.go",
+   "says": "decomposeHangul algorithmically decomposes a Hangul rune into its Jamo components. See https://unicode.org/reports/tr15/#Hangul for details on decomposing Hangu",
+   "decision": "included",
+   "reason": "Unicode algorithm and data.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "9c3d232fb4955cb6": {
+   "where": "runtime/tagptr_64bit.go",
+   "says": "In addition to the 16 bits (or other, depending on arch/os) taken from the top, we can take 9 from the bottom, because we require pointers to be well-aligned (s",
+   "decision": "no-code",
+   "reason": "Ordinary words, no origin.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "9c6130af6bcb2d50": {
+   "where": "crypto/internal/fips140/bigmod/nat.go",
+   "says": "This is the extended binary GCD algorithm described in the Handbook of Applied Cryptography, Algorithm 14.61, adapted by BoringSSL to bound coefficients and avo",
+   "decision": "included",
+   "reason": "An algorithm in the form BoringSSL gave it.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "boringssl"
+  },
+  "a869dd7261f00d96": {
+   "where": "crypto/internal/fips140/nistec/nistec.go",
+   "says": "Package nistec implements the elliptic curves from NIST SP 800-186. This package uses fiat-crypto or specialized assembly and Go code for its backend field arit",
+   "decision": "covered",
+   "reason": "fiat-crypto, as above.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "aa9945ce0a32c7e5": {
+   "where": "golang.org/x/sys@v0.51.0/unix/dev_linux.go",
+   "says": "Functions to access/create device major and minor numbers matching the encoding used by the Linux kernel and glibc. The information below is extracted and adapt",
+   "decision": "absent",
+   "reason": "Encoding of device numbers, adapted from a glibc header (LGPL).",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "symbols": "x/sys/unix\\.(Major|Minor|Mkdev)$"
+  },
+  "b1c28a83a43e05c5": {
+   "where": "crypto/cipher/gcm.go",
+   "says": "gcmFallback is only used for non-AES ciphers, which regrettably we theoretically support. It's a copy of the generic implementation from crypto/internal/fips140",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b28cc6d11f5bc1d5": {
+   "where": "golang.org/x/sys@v0.51.0/unix/zptrace_linux_arm64.go",
+   "says": "Code generated by linux/mkall.go generatePtraceRegSet(\"arm64\"). DO NOT EDIT.",
+   "decision": "no-code",
+   "reason": "Made by a program of the same project.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b432b34d08403760": {
+   "where": "vendor/golang.org/x/text/unicode/norm/normalize.go",
+   "says": "A Form denotes a canonical representation of Unicode code points. The Unicode-defined normalization and equivalence forms are: NFC Unicode Normalization Form C ",
+   "decision": "included",
+   "reason": "Unicode algorithm and data.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "b545267bd87698f9": {
+   "where": "math/pow.go",
+   "says": "Special cases taken from FreeBSD's /usr/src/lib/msun/src/e_pow.c updated by IEEE Std. 754-2008 \"Section 9.2.1 Special values\".",
+   "decision": "covered",
+   "reason": "Special cases after FreeBSD's msun; the notice of msun stands in other files of math.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "b75f743e94be0dca": {
+   "where": "golang.org/x/sys@v0.51.0/unix/zptrace_armnn_linux.go",
+   "says": "Code generated by linux/mkall.go generatePtracePair(\"arm\", \"arm64\"). DO NOT EDIT.",
+   "decision": "no-code",
+   "reason": "Made by a program of the same project.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "ca6b9d4ec127d781": {
+   "where": "crypto/x509/pem_decrypt.go",
+   "says": "Based on the OpenSSL implementation. The salt is the first 8 bytes of the initialization vector.",
+   "decision": "absent",
+   "reason": "PEM decryption, described as derived from OpenSSL. FCN-S does not use it.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "symbols": "crypto/x509\\.(Decrypt|Encrypt|IsEncrypted)PEMBlock"
+  },
+  "d20f3b4fe7be9acc": {
+   "where": "sync/rwmutex.go",
+   "says": "There is a modified copy of this file in runtime/rwmutex.go. If you make any changes here, see if you should make them there.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "d4bce80828676a3c": {
+   "where": "crypto/internal/fips140/nistec/fiat/p224_fiat64.go",
+   "says": "Code generated by Fiat Cryptography. DO NOT EDIT. Autogenerated: word_by_word_montgomery --lang Go --no-wide-int --cmovznz-by-mul --relax-primitive-carry-to-bit",
+   "decision": "covered",
+   "reason": "fiat-crypto: notices in edwards25519/scalar.go and nistec/p256_ordinv.go.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "d58869332135de80": {
+   "where": "crypto/x509/pem_decrypt.go",
+   "says": "RFC 1423 describes the encryption of PEM blocks. The algorithm used to generate a key from the password was derived by looking at the OpenSSL implementation.",
+   "decision": "absent",
+   "reason": "PEM decryption, described as derived from OpenSSL. FCN-S does not use it.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "symbols": "crypto/x509\\.(Decrypt|Encrypt|IsEncrypted)PEMBlock"
+  },
+  "d6a571ad43433428": {
+   "where": "golang.org/x/sys@v0.51.0/cpu/parse.go",
+   "says": "parseRelease parses a dot-separated version number from the prefix of rel. It returns ok=true only if at least the major and minor components were successfully ",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "da2d69c30bc6b1d3": {
+   "where": "vendor/golang.org/x/net/idna/idna.go",
+   "says": "Package idna implements IDNA2008 using the compatibility processing defined by UTS (Unicode Technical Standard) #46, which defines a standard to deal with the t",
+   "decision": "included",
+   "reason": "Unicode algorithm and data.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "dc509ac3b385e138": {
+   "where": "crypto/internal/fips140/mldsa/field.go",
+   "says": "The implementation is based on the reference implementation and on BoringSSL. There are exhaustive tests in TestDecompose that compare it to a straightforward i",
+   "decision": "included",
+   "reason": "A few lines after the reference implementation of ML-DSA (CC0 or Apache-2.0 at choice) and BoringSSL. Go does not name the revision; the older BoringSSL text and Apache-2.0, its newer licence, are both added.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "boringssl"
+  },
+  "de4e31b490eaec14": {
+   "where": "net/dnsclient_unix.go",
+   "says": "Maximum DNS packet size. Value taken from https://dnsflagday.net/2020/.",
+   "decision": "no-code",
+   "reason": "A number.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "def1c19e3e4d04df": {
+   "where": "vendor/golang.org/x/net/idna/idna.go",
+   "says": "process10 implements the algorithm described in section 4 of UTS #46. It implements both the Unicode 10 algorithm (https://www.unicode.org/reports/tr46/tr46-19.",
+   "decision": "included",
+   "reason": "Unicode algorithm and data.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "unicode"
+  },
+  "defa23e3b2918e87": {
+   "where": "math/big/decimal.go",
+   "says": "This file implements multi-precision decimal numbers. The implementation is for float to decimal conversion only; not general purpose use. The only operations a",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "e1c127046f71cf66": {
+   "where": "crypto/internal/fips140/edwards25519/scalar.go",
+   "says": "This implementation is adapted from the one in curve25519-dalek and is documented there: https://github.com/dalek-cryptography/curve25519-dalek/blob/f630041af28",
+   "decision": "included",
+   "reason": "Adapted from curve25519-dalek.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "curve25519-dalek"
+  },
+  "e2f7cd76a7e94f93": {
+   "where": "github.com/refraction-networking/utls@v1.8.2/u_pre_shared_key.go",
+   "says": "copied from handshake_messages.go in 1.22",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "e9cf047c40121710": {
+   "where": "crypto/x509/pem_decrypt.go",
+   "says": "deriveKey uses a key derivation function to stretch the password into a key with the number of bits our cipher requires. This algorithm was derived from the Ope",
+   "decision": "absent",
+   "reason": "PEM decryption, described as derived from OpenSSL. FCN-S does not use it.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "symbols": "crypto/x509\\.(Decrypt|Encrypt|IsEncrypted)PEMBlock"
+  },
+  "eae53143b456f717": {
+   "where": "github.com/klauspost/compress@v1.21.0/zstd/enc_ultra.go",
+   "says": "The ultra encoder is a port of the reference btultra2 strategy (zstd -19): a binary tree match finder feeding an optimal parser with adaptive prices.",
+   "decision": "included",
+   "reason": "Port of an encoder of Zstandard, which is under BSD-3-Clause or GPL-2.0 at choice; BSD-3-Clause chosen. No symbol of it is in the binaries now.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "zstd"
+  },
+  "eafd2ed36acbd728": {
+   "where": "time/format.go",
+   "says": "These are borrowed from unicode/utf8 and strconv and replicate behavior in that package, since we can't take a dependency on either.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "edf2c6e9eb6f3339": {
+   "where": "gopkg.in/yaml.v3@v3.0.1/yaml.go",
+   "says": "The code in this section was copied from mgo/bson.",
+   "decision": "included",
+   "reason": "Copied from mgo/bson (BSD-2-Clause).",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "mgo-bson"
+  },
+  "ee8042bb01a05483": {
+   "where": "crypto/internal/fips140/nistec/p256_ordinv.go",
+   "says": "Inversion is implemented as exponentiation by n - 2, per Fermat's little theorem. The sequence of 38 multiplications and 254 squarings is derived from https://b",
+   "decision": "no-code",
+   "reason": "Names the source of a sequence of operations; the code is Go's.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "f6258548f746274e": {
+   "where": "crypto/internal/fips140/edwards25519/scalar.go",
+   "says": "s is the scalar in the Montgomery domain, in the format of the fiat-crypto implementation.",
+   "decision": "covered",
+   "reason": "fiat-crypto: its notice stands in the same file.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "f6eacb1d0675aa99": {
+   "where": "github.com/apernet/quic-go@v0.67.1-0.20261224231705-6f76cf5b5d74/internal/utils/rand.go",
+   "says": "copied from https://go.dev/src/internal/fuzz/pcg.go#L110.",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "f980bfb60bc1893a": {
+   "where": "github.com/refraction-networking/utls@v1.8.2/u_tls_extensions.go",
+   "says": "https://github.com/google/boringssl/blob/7d7554b6b3c79e707e25521e61e066ce2b996e4c/ssl/t1_lib.c#L2803",
+   "decision": "included",
+   "reason": "A few lines after BoringSSL; the licence of BoringSSL at the commit named there.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "by": "boringssl"
+  },
+  "ffaf450d31a935ea": {
+   "where": "runtime/softfloat64.go",
+   "says": "128/64 -> 64 quotient, 64 remainder. adapted from hacker's delight",
+   "decision": "absent",
+   "reason": "From the book Hacker's Delight; only for processors without floating point.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   },
+   "symbols": "runtime\\.(mullu|divlu|fadd64|fmul64)$"
+  },
+  "185b895934746701": {
+   "where": "crypto/sha1/sha1block_amd64.go",
+   "says": "blockAVX2 calculates sha1 for 2 block per iteration and also interleaves precalculation for next block. So it may read up-to 192 bytes past end of p. We could a",
+   "decision": "no-code",
+   "reason": "Ordinary words, no origin.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "22d51016b70bc915": {
+   "where": "vendor/golang.org/x/sys/cpu/parse.go",
+   "says": "parseRelease parses a dot-separated version number. It follows the semver syntax, but allows the minor and patch versions to be elided. This is a copy of the Go",
+   "decision": "covered",
+   "reason": "Taken from Go itself; Go's LICENSE is included.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "2e9d85334384357e": {
+   "where": "golang.org/x/sys@v0.51.0/unix/zptrace_x86_linux.go",
+   "says": "Code generated by linux/mkall.go generatePtracePair(\"386\", \"amd64\"). DO NOT EDIT.",
+   "decision": "no-code",
+   "reason": "Made by a program of the same project.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  "f154fcb051712c22": {
+   "where": "hash/crc32/crc32_amd64.s",
+   "says": "CRC32 polynomial data These constants are lifted from the Linux kernel, since they avoid the costly PSHUFB 16 byte reversal proposed in the original Intel paper",
+   "decision": "unresolved",
+   "reason": "Seven constants \"lifted from the Linux kernel\" (arch/x86/crypto/crc32-pclmul_asm.S, Copyright Xyratex, GPL-2.0), linked into the amd64 binaries; the code around them is after a paper by Intel (Go CL 14080). All seven come out the same when computed from the CRC-32 polynomial (x^n mod P, bit-reversed; checked 2026-12-30), so they are results, not choices. Whether that settles it is a legal question for the owner.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  }
+ },
+ "manual": [
+  {
+   "id": "unicode",
+   "title": "Unicode data and reference code: licence",
+   "text": "licenses/unicode.txt",
+   "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+   "source": "https://www.unicode.org/license.txt",
+   "decision": "included",
+   "reason": "Go's unicode tables, x/text and x/net/idna are made from the Unicode Character Database; the Go files carry no notice of it, so nothing finds it automatically.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "curve25519-dalek",
+   "title": "curve25519-dalek (in Go's edwards25519): LICENSE",
+   "text": "licenses/curve25519-dalek.txt",
+   "sha256": "5c5185f08a52890a283f02678cd7d985a03923961bbb616a50ead7bb75d9c1f3",
+   "source": "curve25519-dalek at f630041af28e9a405255f98a8a93adca18e4315b",
+   "decision": "included",
+   "reason": "named in edwards25519/scalar.go",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "ecgfp5",
+   "title": "ecGFp5 (in Go's nistec): LICENSE",
+   "text": "licenses/ecgfp5.txt",
+   "sha256": "d06f9a7ebc5b45b87679dd1804eb3f0ed3b21df434f3289cbea66e43a3866ae6",
+   "source": "https://github.com/pornin/ecgfp5 at 82325b965",
+   "decision": "included",
+   "reason": "named in nistec/p224_sqrt.go",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "boringssl",
+   "title": "BoringSSL (in Go and uTLS): LICENSE",
+   "text": "licenses/boringssl.txt",
+   "sha256": "2404801e55fe82c3b5b258c5328facbc25c823f07e7ef3fbd69160c888b02288",
+   "source": "BoringSSL at 7d7554b6b3c79e707e25521e61e066ce2b996e4c",
+   "decision": "included",
+   "reason": "named in uTLS and in Go",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "zstd",
+   "title": "Zstandard (in klauspost/compress): LICENSE",
+   "text": "licenses/zstd.txt",
+   "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+   "source": "https://github.com/facebook/zstd",
+   "decision": "included",
+   "reason": "named in zstd/enc_ultra.go",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "snappy",
+   "title": "Snappy, C++ (in brotli and klauspost/compress): COPYING",
+   "text": "licenses/snappy.txt",
+   "sha256": "55172044f7e241207117448a4d9d6ba1d0925c8ad66b5d4c08c70adfa9cc3de6",
+   "source": "https://github.com/google/snappy",
+   "decision": "included",
+   "reason": "named in compress_fragment.go, m0.go",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "mgo-bson",
+   "title": "mgo/bson (in yaml.v3): LICENSE",
+   "text": "licenses/mgo-bson.txt",
+   "sha256": "86258a47c5340187ef120b9c20e5427a84d3040ecab3243315692862e07dedae",
+   "source": "https://github.com/go-mgo/mgo branch v2",
+   "decision": "included",
+   "reason": "named in yaml.go",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "ietf-trust",
+   "title": "RFC 9000 (in quic-go): licence of the IETF Trust for code components",
+   "text": "licenses/ietf-trust.txt",
+   "sha256": "bb9a848199bb45f05cfb1fc17ceb48266eb4b8b3b1547c27535e7bc4984b9d72",
+   "source": "https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/",
+   "decision": "included",
+   "reason": "named in packet_number.go; the RFC asks for this text",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "apache-2.0",
+   "title": "Apache License 2.0",
+   "text": "licenses/apache-2.0.txt",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+   "decision": "included",
+   "reason": "yaml.v3 only refers to the text by its address",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "kernel-headers",
+   "decision": "noted",
+   "reason": "glibc, cgo and golang.org/x/sys/unix use numbers and structures of the Linux user space headers (GPL-2.0 WITH Linux-syscall-note, which excepts programs that use the kernel by system calls). The linker map shows no headers, so this is not checked automatically.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  },
+  {
+   "id": "go-assembly-generators",
+   "decision": "noted",
+   "reason": "Assembly files made by avo and constants made by other programs carry only Go's header. That the generators add no terms of their own was not examined for each.",
+   "reviewed": {
+    "by": "Claude (F9A14), not a lawyer",
+    "date": "2026-12-30"
+   }
+  }
+ ],
+ "spdx_refs": {
+  "LicenseRef-Go-PATENTS": "Additional IP Rights Grant (Patents)\n\n\"This implementation\" means the copyrightable works distributed by\nGoogle as part of the Go project.\n\nGoogle hereby grants to You a perpetual, worldwide, non-exclusive,\nno-charge, royalty-free, irrevocable (except as stated in this section)\npatent license to make, have made, use, offer to sell, sell, import,\ntransfer and otherwise run, modify and propagate the contents of this\nimplementation of Go, where such license applies only to those patent\nclaims, both currently owned or controlled by Google and acquired in\nthe future, licensable by Google that are necessarily infringed by this\nimplementation of Go.  This grant does not include claims that would be\ninfringed only as a consequence of further modification of this\nimplementation.  If you or your agent or exclusive licensee institute or\norder or agree to the institution of patent litigation against any\nentity (including a cross-claim or counterclaim in a lawsuit) alleging\nthat this implementation of Go or any code incorporated within this\nimplementation of Go constitutes direct or contributory patent\ninfringement, or inducement of patent infringement, then any patent\nrights granted to you under this License for this implementation of Go\nshall terminate as of the date such litigation is filed.\n",
+  "LicenseRef-glibc-parts": "Parts of the GNU C Library are under further licences. They are listed, with their texts, in the section \"libc6-dev: copyright\" of THIRD-PARTY-LICENSES.txt."
+ },
+ "squashed": {
+  "0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf": "000c1296f033f8b424bf4b1c408abcf4eb7c079cb79f122faa20e5c7012280ba",
+  "20390f8a6f3b1e4d7cb45dd8652dabb259bbef688cbad839bcdb0b9ba7252f79": "29d3d38d487dc14939c880aba67cca0766e6bb5052e06a5bfe3be3ee366e3b9c",
+  "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95": "793d7c0ea2590fee2000dd5a81b63d5f58dd04bf9205537a77689d388360e579",
+  "2652c22ba086f92e55ae4a9f9c890ad4766ffd7814a73d318e22a597edf857a4": "68aebdfe3e6eef87620f572b47a0042d5845f7893b01ac1c79edad01ea439842",
+  "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067": "afe6db7ac9854eeca8785b7dcb8f606fa82597a9a22f465e7411f37080f66e07",
+  "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986": "972a178adadacfbdddec346b16d45fd4ed9937ec5e4a5bb46d8685ba4e73a0b1",
+  "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94": "24285452352bc9fa936cced4e8bdbca258e0983bc5a12e8254ca222c66673782",
+  "56210f826b8f0fbac3160dfe55c97f4019eb6cdda3963b5a0eab8a8bdb62360e": "001275008e00e84f9451f400554c4c1815c320321025ed4a113e4dde38241bdc",
+  "77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e": "bfe854d5d50748f98aef136d9acd1753f53f94f0fb70062ba7be4c995a0eba12",
+  "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad": "08c323783124ef61bfe5407c92aaf2a743a401593ea8d30acb2d215ee5b11777",
+  "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc": "f1a3af7e25702266bf76f8cbc0bdeeab2d46755944ace382db4aac52d2fe5f46",
+  "ac089a3cb515b32ba1c8c2b401646527f55815a9022013693d515f2e2e4fb6ec": "3e68c0892ef2c3b715cf9a5c177d093c26b3459544416b3b12c0948daaa76c4d",
+  "b08d3438a0eadaee3103fba087a3e0f639506388ed71e7e2dfbb3e3484e9742c": "e5abe5855be48d812a5c4f67fbbd267448f866b323278d55e6517c94bbf39528",
+  "cc535c21133c895b56b374c8a1dc1eb948d99003ed2b47372069456b62f42b24": "a6feeeae718d07c73d616461b2d645c732f36ece598265d22289d827a70dc2b9",
+  "d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b": "f2ab7254c7d1c2079da62ed905f0b96587a403f71c0c3f81c64f776bc73907b4",
+  "dd90d4f42e4dcadf5a7c09eea0189d93c7b37ae560c91f0f6d5233ed3b9292a2": "d1bf1c0060173cfa1b03ee4670f12c518362bb68989ac8458a8ca13a4c85bd8f",
+  "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118": "690578875bea796fcc9a52eef18909104d21a3c1e0052e0dac70955d3e419899",
+  "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6": "0108d5335b496dcbe2e0f071e87abcd7bd7cc739dced16c7e6f4da4fffe3be4d",
+  "f566a9f97bacdaf00d9f21dd991e81dc11201c4e016c86b470799429a1c9a79c": "d5ad70dd8bccd47f7842d5cad0b51ecf7e5a9e7697d3fa3288fede5e49b0813a",
+  "f5788886720a2605a946e81d571e6c8162b09f58d2e2ceb8d36e5768fccd850d": "27fb33bfae785003cba05721628f1d1ad588bddfbf39fe6c0ab9a4c9669d786d",
+  "f69f157b0be75da373605dbc8bbf142e8924ee82d8f44f11bcaf351335bf98cf": "88a84875acbf11f99fcf6ef8b4f25036f442485e0dad637279ad05810d4ea450",
+  "f6c2dd3a67b576eafb89b80200b8b1627230bf3821a0c14cb99a22ac19107d00": "d703b0c35922dfd2abf2ebf2c0eeeb56085cd21440436011314fd0644c9dbe1d"
+ }
+}
