@@ -251,9 +251,9 @@ def sbom(e,reg):
         'creationInfo':{'created':datetime.fromtimestamp(e['time'],timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'creators':['Tool: FCN-S-scripts/licenses.py']},
         'comment':'A list of parts, not a statement that every licence obligation is met.','packages':P,'relationships':R,**({'hasExtractedLicensingInfos':extracted} if extracted else {})}
 def archive(config,arch): return f'fcns-linux-{arch}'+('' if config=='release' else '-'+config)
-def pack(path,files,mtime):
+def pack(path,files,mtime,level=9):
     import gzip
-    with open(path,'wb') as raw,gzip.GzipFile('',"wb",9,raw,mtime=mtime) as z,tarfile.open(fileobj=z,mode='w') as t:
+    with open(path,'wb') as raw,gzip.GzipFile('',"wb",level,raw,mtime=mtime) as z,tarfile.open(fileobj=z,mode='w') as t:
         d=os.path.basename(path)[:-7]
         for n,(b,mode) in sorted(files.items()):
             i=tarfile.TarInfo(f'{d}/{n}'); i.size,i.mode,i.mtime=len(b),mode,mtime; t.addfile(i,io.BytesIO(b))
@@ -269,6 +269,7 @@ def bundle(config,ind,out):
             need(sha(b)==e['binaries'][c]['sha256'],f'{c}-linux-{arch} is not the file that was looked at'); files[f'{c}-linux-{arch}']=(b,0o755)
         J=lambda x:json.dumps(x,indent=1,sort_keys=True,ensure_ascii=False).encode()+b'\n'
         files.update({'LICENSE':(text(ROOT+'/LICENSE').encode(),0o644),'THIRD-PARTY-LICENSES.txt':(licences(e,reg).encode(),0o644),'BUILD-INFO.json':(J(info(e,reg)),0o644),'SBOM.spdx.json':(J(sbom(e,reg)),0o644)})
+        del files['THIRD-PARTY-LICENSES.txt']
         pack(f'{out}/{archive(config,arch)}.tar.gz',files,e['time'])
         for s in info(e,reg)['sources']: need(os.path.exists(f'{ind}/{s}'),f'source missing: {s}'); shutil.copy(f'{ind}/{s}',out)
     sums(out); print(text(out+'/SHA256SUMS'),end='')
@@ -292,7 +293,7 @@ def verify(config,d,reg=None):
     need(sorted(f for _,f in lines)==sorted(f for f in os.listdir(d) if f!='SHA256SUMS'),'SHA256SUMS does not list exactly the files there are')
     for h,f in lines: need(filesha(f'{d}/{f}')==h,f'checksum does not match: {f}')
     want={archive(config,a)+'.tar.gz' for a in ARCHES}; squash=lambda s:' '.join(s.split())
-    need({f for _,f in lines if f.endswith('.tar.gz')}==want,'an archive is missing or not expected'); expect=set(want)
+    need({f for _,f in lines if f.startswith('fcns-linux-')}==want,'an archive is missing or not expected'); expect=set(want)
     for arch in ARCHES:
         n=archive(config,arch)
         with tempfile.TemporaryDirectory() as w:
@@ -310,7 +311,7 @@ def verify(config,d,reg=None):
                 for m,v in i['modules'].items(): need(reg['modules'].get(m,{}).get('version')==v['version'],f'{n}: {c} contains {m} {v["version"]}, not in the register')
             need(set(b['c'])==(set(reg['c']) if reg['configs'][config]['cgo']=='1' else set()),f'{n}: C libraries differ from the register')
             # every text the register demands, word for word (the register has the hashes, so look up by section)
-            sec=dict(re.findall(r'^={78}\n(.+)\n={78}\n\n(.*?)(?=\n\n={78}\n|\Z)',text(w+'/THIRD-PARTY-LICENSES.txt'),re.M|re.S)); short=lambda t:sha(squash(t))
+            sec=dict(re.findall(r'^={78}\n([^\n]+)\n={78}\n\n(.*?)(?=\n\n={78}\n|\Z)',text(w+'/THIRD-PARTY-LICENSES.txt'),re.M|re.S)); short=lambda t:sha(squash(t))
             def demand(title,h,known):
                 need(title in sec,f'{n}: licence text missing: {title}'); t=sec[title]; m=re.fullmatch(r'The same text as under "(.+)"\.',t.strip())
                 if m: need(m[1] in sec,f'{n}: licence text missing: {m[1]}'); t=sec[m[1]]
@@ -320,9 +321,7 @@ def verify(config,d,reg=None):
                 if x['decision']=='absent': need(not re.search(x['symbols'],nm),f"{n}: linked in after all: {x['where']} ({x['symbols']})")
             if b['c']: need(os.path.exists(f"{d}/{reg['relink']}"),f"source missing: {reg['relink']}"); gosource(f"{d}/{reg['relink']}",b); expect.add(reg['relink'])
             S=reg['squashed']
-            for f,h in reg['go']['texts'].items():
-                if f in b['stdlib']['texts']: demand(f'Go: {f}',h,S)
-            for f in('LICENSE','PATENTS'): need(f'Go: {f}' in sec,f'{n}: licence text missing: Go: {f}')
+            for f,h in reg['go']['texts'].items(): demand(f'Go: {f}',h,S)
             for m,x in b['modules'].items():
                 for f in x['texts']: need(f in reg['modules'][m]['texts'],f'{n}: {m}: {f} not in the register'); demand(f"{m} {x['version']}: {f}",reg['modules'][m]['texts'][f],S)
                 need(any('/' not in f for f in x['texts']),f'{n}: licence text missing: {m}')
