@@ -1,0 +1,182 @@
+{
+ "recorded": "2026-12-30",
+ "constants": {
+  "polynomial": "0x104c11db7",
+  "constants": [
+   {
+    "name": "r2r1+0",
+    "formula": "rev32(x^(4*128+32) mod P) << 1",
+    "computed": "0x154442bd4",
+    "in_go": "0x154442bd4",
+    "equal": true
+   },
+   {
+    "name": "r2r1+8",
+    "formula": "rev32(x^(4*128-32) mod P) << 1",
+    "computed": "0x1c6e41596",
+    "in_go": "0x1c6e41596",
+    "equal": true
+   },
+   {
+    "name": "r4r3+0",
+    "formula": "rev32(x^(128+32) mod P) << 1",
+    "computed": "0x1751997d0",
+    "in_go": "0x1751997d0",
+    "equal": true
+   },
+   {
+    "name": "r4r3+8",
+    "formula": "rev32(x^(128-32) mod P) << 1",
+    "computed": "0xccaa009e",
+    "in_go": "0xccaa009e",
+    "equal": true
+   },
+   {
+    "name": "r5",
+    "formula": "rev32(x^64 mod P) << 1",
+    "computed": "0x163cd6124",
+    "in_go": "0x163cd6124",
+    "equal": true
+   },
+   {
+    "name": "rupoly+0",
+    "formula": "rev33(P)",
+    "computed": "0x1db710641",
+    "in_go": "0x1db710641",
+    "equal": true
+   },
+   {
+    "name": "rupoly+8",
+    "formula": "rev33(floor(x^64 / P))",
+    "computed": "0x1f7011641",
+    "in_go": "0x1f7011641",
+    "equal": true
+   }
+  ]
+ },
+ "compare": {
+  "sources": {
+   "kernel-2013": {
+    "what": "78c37d191dd6, first version",
+    "sha256": "63314f4166291ccda8080c8de16fb4c6ee70d9d9c451699cec69f5166c762d38"
+   },
+   "kernel-4.2": {
+    "what": "v4.2 (2015-08-30)",
+    "sha256": "96e33d8053174c6d235d4f7981e256c4285ba201873ebf963f699bb88446be95"
+   },
+   "klauspost-2015": {
+    "what": "the author's own package, first version with this code (2015-07-23)",
+    "sha256": "6f51516b164e894494e378dab3b0dcf5d59b4853e13d45c799d065a4a47c1add"
+   },
+   "go-2015": {
+    "what": "2027b00e63d9, first version",
+    "sha256": "7ba88e306ce90a59d30b7e3713d61f3b596e760b97b4f665ce5958c0792e4441"
+   },
+   "go-1.27.5": {
+    "what": "go1.27.5",
+    "sha256": "a72c2ee64b5035a506864ce6ecba6823ee7260862353970c05a96cadda053861"
+   },
+   "chromium": {
+    "what": "control: C, after the same Intel paper",
+    "sha256": "b15894ba217a111236b481f551c985e9375a4bb8dd8db4d2e74e055b1631ace3"
+   },
+   "intel-zlib": {
+    "what": "control: C, by the authors of the Intel paper",
+    "sha256": "590a913ff352af579fe4880788b8c016dabf0cbe875d0bb1a07a4cd9b1a76d65"
+   },
+   "isa-l": {
+    "what": "control: Intel ISA-L, assembly",
+    "sha256": "15839b65b580e10681ffbccb548ca5cd538cb74d3655f38e2802d90d2c1dc35b"
+   }
+  },
+  "kernel_2013_equals_4.2": true,
+  "kernel-4.2 / go-2015, instructions with registers and operands": {
+   "in_first": 82,
+   "in_second": 91,
+   "same_in_order": 70,
+   "longest_run": 17,
+   "only_in_kernel": [
+    "movl edx x0",
+    "add 64 buf",
+    "prefetchnta [buf+64]",
+    "pxor [buf+0] x1",
+    "pxor [buf+16] x2",
+    "pxor [buf+32] x3",
+    "pxor [buf+48] x4",
+    "add 64 buf",
+    "prefetchnta [buf+0]",
+    "pxor [buf+0] x1",
+    "mov [mask32] x3",
+    "pextrd 1 x1 eax"
+   ],
+   "only_in_go": [
+    "movl crc+0(fp) x0",
+    "movq p+8(fp) buf",
+    "movq p_len+16(fp) len",
+    "add 64 buf",
+    "mov [buf+0] x11",
+    "mov [buf+16] x12",
+    "mov [buf+32] x13",
+    "mov [buf+48] x14",
+    "pxor x11 x1",
+    "pxor x12 x2",
+    "pxor x13 x3",
+    "pxor x14 x4",
+    "add 64 di",
+    "add 64 buf",
+    "mov [buf+0] x10",
+    "pxor x10 x1",
+    "pcmpeqb x3 x3",
+    "psrlq 32 x3",
+    "pextrd 1 x1 ax",
+    "movl ax ret+32(fp)",
+    "ret"
+   ]
+  },
+  "go-2015 / go-1.27.5, from the 64-byte loop on": {
+   "in_first": 78,
+   "in_second": 78,
+   "same_in_order": 78,
+   "longest_run": 78
+  },
+  "klauspost-2015 / go-2015": {
+   "in_first": 91,
+   "in_second": 91,
+   "same_in_order": 87,
+   "longest_run": 62
+  },
+  "kernel-4.2 against each, kind of SIMD instruction only": {
+   "go-2015": {
+    "in_first": 65,
+    "in_second": 69,
+    "same_in_order": 64,
+    "longest_run": 29,
+    "ratio": 0.955
+   },
+   "chromium": {
+    "in_first": 65,
+    "in_second": 59,
+    "same_in_order": 55,
+    "longest_run": 13,
+    "ratio": 0.887
+   },
+   "intel-zlib": {
+    "in_first": 65,
+    "in_second": 31,
+    "same_in_order": 17,
+    "longest_run": 6,
+    "ratio": 0.354
+   },
+   "isa-l": {
+    "in_first": 65,
+    "in_second": 177,
+    "same_in_order": 53,
+    "longest_run": 14,
+    "ratio": 0.438
+   }
+  },
+  "go-2015: register DI": [
+   "add 64 di"
+  ]
+ }
+}

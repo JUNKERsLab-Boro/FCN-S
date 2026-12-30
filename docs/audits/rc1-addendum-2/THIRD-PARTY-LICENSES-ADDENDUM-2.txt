@@ -1,0 +1,105 @@
+Third-party licences of FCN-S v1.0.0-rc1 and v1.1.0-rc1: second addendum
+
+Read this together with THIRD-PARTY-LICENSES.txt of the same release, which stays as it is. That
+file left out the two notices below. The binaries, SHA256SUMS, the tags and the commits are
+unchanged. This applies to these files:
+
+  v1.0.0-rc1
+    abdc3d76d5e37f331cb9bcb79851f676f8d70eb85d51c141ac2e35141e5914fc  fcns-gateway-linux-amd64
+    ddf5383d62980314fb0d77d7653c627d00ca08bc5e770eaf72cb24a72f271997  fcns-gateway-linux-arm64
+    281f7893fd59a0e957c07a77ea410856e6629dc4ffe7483c5ebeaf7f0355e838  fcns-origin-linux-amd64
+    dcdb872da8c501b95d206c65ead47e0c211a3338adf318ea1341d7ca8b43c1d9  fcns-origin-linux-arm64
+  v1.1.0-rc1
+    df72c873c555eb16435ce48f086fe03365e21a9396a2561be45cc9d940016610  fcns-gateway-linux-amd64
+    1c70bd6a20c0aeae6f234a756cb1e7f2414a9586f7ebc3be61c0654e5003c232  fcns-gateway-linux-arm64
+    0e90d70a44cdd2ba7b5e761c450a796bf5e967828e9b8672e97f6f959cd07baa  fcns-origin-linux-amd64
+    4455e7b6ed2e579bf41f232895d82372b6f740fc93ca900a6a299192ab96739c  fcns-origin-linux-arm64
+
+All eight were built with go1.27.4 and CGO_ENABLED=0.
+
+  1. Unicode Character Database, version 17.0.0     Unicode License V3
+     The tables of Go's package "unicode" are generated from it. The Go source carries no notice
+     of it. All eight binaries contain these tables.
+  2. mgo/bson                                       BSD-2-Clause
+     Code copied into gopkg.in/yaml.v3 (yaml.go), as a comment there says.
+
+Correction: THIRD-PARTY-LICENSES.txt says that no component under the GPL was found. For the four
+linux/amd64 binaries that is an open question. They contain the CRC-32 code of Go's standard
+library (hash/crc32/crc32_amd64.s). Go distributes it under its BSD licence, but a comment in it
+credits the Linux kernel with its constants, and the code resembles a file of the kernel that is
+under the GPL, version 2. This has not been settled; see
+https://github.com/JUNKERsLab-Boro/FCN-S/blob/main/docs/audits/2026-12-30-crc32-origin.md
+
+==============================================================================
+1. Unicode Character Database
+==============================================================================
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+==============================================================================
+2. mgo/bson
+==============================================================================
+
+BSON library for Go
+
+Copyright (c) 2010-2012 - Gustavo Niemeyer <gustavo@niemeyer.net>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met: 
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer. 
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution. 
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

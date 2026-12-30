@@ -1,0 +1,82 @@
+diff --git a/internal/transport/client.go b/internal/transport/client.go
+index 2df82eb..252115d 100644
+--- a/internal/transport/client.go
++++ b/internal/transport/client.go
+@@ -1,3 +1,5 @@
++//go:build !noquic
++
+ package transport
+ 
+ import (
+diff --git a/internal/transport/noquic.go b/internal/transport/noquic.go
+new file mode 100644
+index 0000000..b399b8f
+--- /dev/null
++++ b/internal/transport/noquic.go
+@@ -0,0 +1,46 @@
++//go:build noquic
++
++package transport
++
++import (
++	"errors"
++	"log/slog"
++	"net"
++	"sync/atomic"
++	"time"
++)
++
++var errNoQUIC = errors.New("this build has no QUIC")
++
++type Options struct {
++	PSK        []byte
++	Congestion string
++	Idle       time.Duration
++	MaxStreams int
++	Logger     *slog.Logger
++}
++
++type ClientOptions struct {
++	Options
++	Addr     string
++	Conns    int
++	Control  bool
++	Timeout  time.Duration
++	Fallback *TCP
++}
++
++type Client struct {
++	Sessions, Fallbacks, Dials, DialErrors, Outages atomic.Uint64
++}
++
++func NewClient(ClientOptions) (*Client, error)              { return nil, errNoQUIC }
++func (*Client) Close() error                                { return nil }
++func (*Client) Dial(func(net.Conn) error) (net.Conn, error) { return nil, errNoQUIC }
++
++type Server struct{ Conns atomic.Uint64 }
++
++func Listen(string, Options) (*Server, error) { return nil, errNoQUIC }
++func (*Server) Sessions() net.Listener        { return nil }
++func (*Server) Control() net.Listener         { return nil }
++func (*Server) Active() int                   { return 0 }
++func (*Server) Close() error                  { return nil }
+diff --git a/internal/transport/quic.go b/internal/transport/quic.go
+index a90c386..925d294 100644
+--- a/internal/transport/quic.go
++++ b/internal/transport/quic.go
+@@ -1,3 +1,5 @@
++//go:build !noquic
++
+ package transport
+ 
+ import (
+diff --git a/internal/transport/server.go b/internal/transport/server.go
+index 6c8cf7a..24b0010 100644
+--- a/internal/transport/server.go
++++ b/internal/transport/server.go
+@@ -1,3 +1,5 @@
++//go:build !noquic
++
+ package transport
+ 
+ import (

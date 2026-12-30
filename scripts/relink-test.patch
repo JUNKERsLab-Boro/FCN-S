@@ -1,0 +1,13 @@
+A change that shows when a program runs: used to test relinking (docs/RELINK.md), nothing else.
+--- a/csu/libc-start.c
++++ b/csu/libc-start.c
+@@ -357,5 +357,9 @@
+   _dl_debug_initialize (0, LM_ID_BASE);
+ #endif
+ 
++#ifndef SHARED
++  static const char relinked[] = "changed glibc: relink test\n";
++  INTERNAL_SYSCALL_CALL (write, 2, relinked, sizeof relinked - 1);
++#endif
+   __libc_start_call_main (main, argc, argv MAIN_AUXVEC_PARAM);
+ }

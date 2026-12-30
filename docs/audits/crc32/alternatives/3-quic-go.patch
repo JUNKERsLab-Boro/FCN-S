@@ -1,0 +1,74 @@
+For github.com/apernet/quic-go v0.67.1-0.20261224231705-6f76cf5b5d74 (MIT, see THIRD_PARTY.md), applied to the vendored copy.
+Delete internal/handshake/tls_conn_utls.go and internal/handshake/chrome_client_hello.go as well.
+--- a/internal/handshake/crypto_setup.go	2026-12-30 20:08:02
++++ b/internal/handshake/crypto_setup.go	2026-12-30 20:06:47
+@@ -95,11 +95,7 @@
+ 	cs.allow0RTT = enable0RTT && !chromeParrot
+ 
+ 	if chromeParrot {
+-		conn, err := newUTLSQUICClient(tlsConf)
+-		if err != nil {
+-			return nil, err
+-		}
+-		cs.conn = conn
++		return nil, errors.New("ChromeParrot is not in this build")
+ 	} else {
+ 		cs.conn = tls.QUICClient(&tls.QUICConfig{
+ 			TLSConfig:           tlsConf,
+--- a/qlog/types.go	2026-12-30 20:08:02
++++ b/qlog/types.go	2026-12-30 20:06:47
+@@ -2,7 +2,6 @@
+ 
+ import (
+ 	"fmt"
+-	"hash/crc32"
+ 
+ 	"github.com/apernet/quic-go/internal/protocol"
+ 	"github.com/apernet/quic-go/internal/qerr"
+@@ -383,5 +382,5 @@
+ 
+ // CalculateDatagramPayloadChecksum computes the checksum of a UDP datagram payload.
+ func CalculateDatagramPayloadChecksum(payload []byte) DatagramPayloadChecksum {
+-	return DatagramPayloadChecksum(crc32.Checksum(payload, crc32.MakeTable(crc32.Castagnoli)))
++	return DatagramPayloadChecksum(crcUpdate(0, payload))
+ }
+--- a/qlog/crc32c.go
++++ b/qlog/crc32c.go
+@@ -0,0 +1,37 @@
++// Package crc32c computes the CRC-32C (Castagnoli) of the cache files with tables only.
++package qlog
++
++import (
++	"encoding/binary"
++)
++
++const poly = 0x82f63b78 // reversed 0x1EDC6F41, RFC 3720
++
++var table = func() (t [8][256]uint32) {
++	for i := range t[0] {
++		c := uint32(i)
++		for range 8 {
++			c = c>>1 ^ poly&-(c&1)
++		}
++		t[0][i] = c
++	}
++	for i := range t[0] {
++		for k := 1; k < 8; k++ {
++			t[k][i] = t[k-1][i]>>8 ^ t[0][byte(t[k-1][i])]
++		}
++	}
++	return
++}()
++
++func crcUpdate(crc uint32, p []byte) uint32 {
++	crc = ^crc
++	for ; len(p) >= 8; p = p[8:] {
++		a, b := crc^binary.LittleEndian.Uint32(p), binary.LittleEndian.Uint32(p[4:])
++		crc = table[7][byte(a)] ^ table[6][byte(a>>8)] ^ table[5][byte(a>>16)] ^ table[4][a>>24] ^
++			table[3][byte(b)] ^ table[2][byte(b>>8)] ^ table[1][byte(b>>16)] ^ table[0][b>>24]
++	}
++	for _, x := range p {
++		crc = crc>>8 ^ table[0][byte(crc)^x]
++	}
++	return ^crc
++}
