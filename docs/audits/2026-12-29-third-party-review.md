@@ -59,4 +59,40 @@ FCN-S の正式な開発記録です。後から分かったことは本文を�
 
 ## 追記
 
-（なし）
+### 2026-12-30: ライセンス管理の自動化（F9A14）
+
+「残っている問題」2 の表示漏れを直し、手書きの文書をやめて、ビルドの実物から集めて台帳と照合する方式に変えた。仕組みと限界は [docs/LICENSING.md](../LICENSING.md)（英語）。
+対象は 4 構成（amd64 / arm64 × libdeflate あり / なし）。配布するのは libdeflate ありの 2 つ。
+
+**配布物に加わった表示**
+
+- Go の PATENTS、Go 標準ライブラリ内の表示（Inferno、Rijndael、Sun、Cephes、SLEEF、fiat-crypto）、Go に同梱の x/crypto、x/net、x/sys、x/text の LICENSE と PATENTS
+- libgcc の著作権表示と GCC Runtime Library Exception（以前は一文で触れるだけだった）、Apache License 2.0 の全文
+- 表示がソースに無い、または出所だけが書かれていたもの: Unicode、curve25519-dalek、ecGFp5、BoringSSL、Zstandard、Snappy、mgo/bson、RFC 9000 のコード片（IETF Trust）
+- 書庫の形を変えた。プログラム単体ではなく `fcns-linux-ARCH.tar.gz` とし、表示が必ず一緒に渡るようにした。glibc を差し替えて作り直すためのソース一式（`fcns-source.tar.gz`、`libdeflate-source.tar`）も付ける
+
+**未解決 1 件（公開を止めている）**
+
+Go の CRC-32（amd64、`hash/crc32/crc32_amd64.s`）の 7 つの定数は「Linux kernel から取った」と書いてある。元のファイル `crc32-pclmul_asm.S` は GPL-2.0（Xyratex）。周りのコードは Intel の論文に基づく（Go CL 14080）。
+7 つとも CRC-32 の多項式から計算して同じ値になることを確かめた。計算で決まる数値であり、創作的な選択ではないと考える材料になるが、それで足りるかは法律の問題なので、所有者の判断を待つ。
+FCN-S が持ち込んだものではなく、CRC-32 を使う Go プログラムに共通する。
+
+**調べて解決したもの**: Go の SHA-512（arm64）は「Linux Kernel に基づく」と書いてあり、元の `sha512-ce-core.S` は GPL-2.0（Linaro）。Go の追加時のコミット `4381c61`（CL 180257）に
+「Contributed under the Go License with permission of Linaro」とあり、カーネル側の作者もレビューしている。この記録に基づき、Go の LICENSE で足りると判断した。許可そのものを Linaro に確かめてはいない。
+
+**公開済みの v1.0.0-rc1 と v1.1.0-rc1 について新たに分かったこと**
+
+同じ日の追補では足りていなかった。記号を調べた結果、上の CRC-32 の処理は公開済みの amd64 バイナリにも入っている（arm64 の SHA-512 も入っているが、こちらは解決済み）。Go の Unicode の表も入っているが、追補した `THIRD-PARTY-LICENSES.txt` に Unicode の
+ライセンス文は無い。Release には手を加えていない。
+
+**この記録の訂正**: 上の「確認方法」の語による検索では、「derived from」のように出所だけを書いたコードは見つからない。今回の最初の検索条件でも 5 件（ecGFp5、ML-DSA、mgo/bson、CRC-32 の定数、Hacker's Delight）を落とし、
+約 300 件の注釈を読んで見つけて条件を広げた。まだ残っている可能性がある。
+
+**失敗することの確認**: `scripts/licenses_test.py` が、正しい配布物と台帳をわざと壊して、狙った理由で止まることを CI のたびに確かめる。加えて、実際の CI に壊れた変更を流した（統合せずに閉じた）。
+
+| 壊し方 | Release の実行 | 結果 |
+|---|---|---|
+| 書庫から `THIRD-PARTY-LICENSES.txt` を抜く（PR 5） | 52723174703 | `bundle` が「THIRD-PARTY-LICENSES.txt is missing」で失敗、`check` と `publish` は実行されず |
+| `internal/bbr/LICENSE.chromium` を消す（PR 6） | 52723178839 | `bundle` が「licence text changed or missing」で失敗、同上 |
+
+台帳の確認者は Claude で、法律家ではない。所有者による承認欄は空のままで、空の間は CI が公開を拒む。

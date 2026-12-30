@@ -38,7 +38,7 @@ Added on 2026-12-30: the published v1.0.0-rc1 and v1.1.0-rc1 had come without an
 
 | Module | Licence | For |
 |---|---|---|
-| Go 1.27.5 runtime and standard library | BSD-3-Clause; a patent grant; files under other notices (Inferno, Sun, Cephes, Rijndael, SLEEF, fiat-crypto) or made after others' work (Unicode, curve25519-dalek, ecGFp5, BoringSSL). **Two origins are unresolved**: SHA-512 for arm64 and CRC-32 constants for amd64 name the Linux kernel | |
+| Go 1.27.5 runtime and standard library | BSD-3-Clause; a patent grant; files under other notices (Inferno, Sun, Cephes, Rijndael, SLEEF, fiat-crypto) or made after others' work (Unicode, curve25519-dalek, ecGFp5, BoringSSL). **One origin is unresolved**: CRC-32 constants for amd64, from the Linux kernel | |
 | `github.com/apernet/quic-go` (fork of quic-go by the Hysteria authors) | MIT | QUIC |
 | `github.com/refraction-networking/utls`, `github.com/andybalholm/brotli`, `github.com/klauspost/compress` | BSD-3-Clause, MIT, BSD-3-Clause (parts Apache-2.0, MIT) | come with the fork; FCN-S does not call them |
 | `golang.org/x/crypto`, `x/net`, `x/sys` | BSD-3-Clause | come with the fork |

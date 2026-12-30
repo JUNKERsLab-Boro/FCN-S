@@ -1083,8 +1083,8 @@
   "352d58130a01a83b": {
    "where": "crypto/internal/fips140/sha512/sha512block_arm64.s",
    "says": "Based on the Linux Kernel with the following comment: Algorithm based on https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=fb87127bc",
-   "decision": "unresolved",
-   "reason": "\"Based on the Linux Kernel\", linked into the arm64 binaries. The file the commit named there changes (arch/arm64/crypto/sha512-ce-core.S) says GPL-2.0. Go distributes its version under BSD-3-Clause and does not say on what ground. Whether the author gave it under both is not known here.",
+   "decision": "covered",
+   "reason": "\"Based on the Linux Kernel\" (arch/arm64/crypto/sha512-ce-core.S, Copyright Linaro, GPL-2.0). Go's commit 4381c61c58315dbdb8004bf56e54a5d2aa5d0498 (CL 180257) says \"Contributed under the Go License with permission of Linaro\"; the author of the kernel file, Ard Biesheuvel, is among its reviewers. So Go's LICENSE applies. That the permission was given is taken from there, not checked further.",
    "reviewed": {
     "by": "Claude (F9A14), not a lawyer",
     "date": "2026-12-30"
@@ -1677,7 +1677,7 @@
    "where": "hash/crc32/crc32_amd64.s",
    "says": "CRC32 polynomial data These constants are lifted from the Linux kernel, since they avoid the costly PSHUFB 16 byte reversal proposed in the original Intel paper",
    "decision": "unresolved",
-   "reason": "Constants \"lifted from the Linux kernel\", linked into the amd64 binaries. The kernel is GPL-2.0. Whether numbers of a published algorithm are protected is a legal question not answered here.",
+   "reason": "Seven constants \"lifted from the Linux kernel\" (arch/x86/crypto/crc32-pclmul_asm.S, Copyright Xyratex, GPL-2.0), linked into the amd64 binaries; the code around them is after a paper by Intel (Go CL 14080). All seven come out the same when computed from the CRC-32 polynomial (x^n mod P, bit-reversed; checked 2026-12-30), so they are results, not choices. Whether that settles it is a legal question for the owner.",
    "reviewed": {
     "by": "Claude (F9A14), not a lawyer",
     "date": "2026-12-30"
