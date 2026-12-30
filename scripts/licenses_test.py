@@ -27,7 +27,7 @@ def inside(name,edit,arch='arm64'):
             for m in t: files[os.path.basename(m.name)]=(t.extractfile(m).read(),m.mode)
         b=edit(files[name][0]) if name in files else edit(b''); files.pop(name,None)
         if b is not None: files[name]=(b,0o644 if '.' in name or name=='LICENSE' else 0o755)
-        L.pack(p,files,0)
+        L.pack(p,files,0,1)
     return bundle(f)
 def cut(a,b=''):
     def f(x): t=x.decode(); assert a in t,a; return t.replace(a,b).encode()
@@ -75,7 +75,7 @@ def ownsource(f):
     def g(d):
         p=d+'/fcns-source.tar.gz'
         with tarfile.open(p) as t: fs={m.name.split('/',1)[1]:(t.extractfile(m).read(),0o644) for m in t if m.isfile()}
-        f(fs); L.pack(p,fs,0)
+        f(fs); L.pack(p,fs,0,1)
     return bundle(g)
 expect('a module missing in our source','missing or different',ownsource(lambda fs:fs.pop('vendor/gopkg.in/yaml.v3/yaml.go')))
 expect('a file changed in our source','missing or different',ownsource(lambda fs:fs.update({'internal/bbr/pacer.go':(b'x',0o644)})))

@@ -144,7 +144,7 @@ def compare(evidence,reg,complete=True):
         if not c or (c['cgo'],c['tags'])!=(e['go']['CGO_ENABLED'],e['go']['tags']): bad.append(f'{w}: build settings differ from the register')
         for f,h in e['stdlib']['texts'].items():
             used['go'].add(f)
-            if g['texts'].get(f)!=h: bad.append(f'licence text changed or missing: Go: {f}')
+            if g['texts'].get(f)!=h or f"{e['config']}/{e['arch']}" not in g['builds'].get(f,[]): bad.append(f'licence text changed or missing: Go: {f}')
         for m,x in e['modules'].items():
             r=entry('modules',m,x['version'])
             if r:
@@ -251,9 +251,9 @@ def sbom(e,reg):
         'creationInfo':{'created':datetime.fromtimestamp(e['time'],timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'creators':['Tool: FCN-S-scripts/licenses.py']},
         'comment':'A list of parts, not a statement that every licence obligation is met.','packages':P,'relationships':R,**({'hasExtractedLicensingInfos':extracted} if extracted else {})}
 def archive(config,arch): return f'fcns-linux-{arch}'+('' if config=='release' else '-'+config)
-def pack(path,files,mtime):
+def pack(path,files,mtime,level=9):
     import gzip
-    with open(path,'wb') as raw,gzip.GzipFile('',"wb",9,raw,mtime=mtime) as z,tarfile.open(fileobj=z,mode='w') as t:
+    with open(path,'wb') as raw,gzip.GzipFile('',"wb",level,raw,mtime=mtime) as z,tarfile.open(fileobj=z,mode='w') as t:
         d=os.path.basename(path)[:-7]
         for n,(b,mode) in sorted(files.items()):
             i=tarfile.TarInfo(f'{d}/{n}'); i.size,i.mode,i.mtime=len(b),mode,mtime; t.addfile(i,io.BytesIO(b))
@@ -292,7 +292,7 @@ def verify(config,d,reg=None):
     need(sorted(f for _,f in lines)==sorted(f for f in os.listdir(d) if f!='SHA256SUMS'),'SHA256SUMS does not list exactly the files there are')
     for h,f in lines: need(filesha(f'{d}/{f}')==h,f'checksum does not match: {f}')
     want={archive(config,a)+'.tar.gz' for a in ARCHES}; squash=lambda s:' '.join(s.split())
-    need({f for _,f in lines if f.endswith('.tar.gz')}==want,'an archive is missing or not expected'); expect=set(want)
+    need({f for _,f in lines if f.startswith('fcns-linux-')}==want,'an archive is missing or not expected'); expect=set(want)
     for arch in ARCHES:
         n=archive(config,arch)
         with tempfile.TemporaryDirectory() as w:
@@ -310,7 +310,7 @@ def verify(config,d,reg=None):
                 for m,v in i['modules'].items(): need(reg['modules'].get(m,{}).get('version')==v['version'],f'{n}: {c} contains {m} {v["version"]}, not in the register')
             need(set(b['c'])==(set(reg['c']) if reg['configs'][config]['cgo']=='1' else set()),f'{n}: C libraries differ from the register')
             # every text the register demands, word for word (the register has the hashes, so look up by section)
-            sec=dict(re.findall(r'^={78}\n(.+)\n={78}\n\n(.*?)(?=\n\n={78}\n|\Z)',text(w+'/THIRD-PARTY-LICENSES.txt'),re.M|re.S)); short=lambda t:sha(squash(t))
+            sec=dict(re.findall(r'^={78}\n([^\n]+)\n={78}\n\n(.*?)(?=\n\n={78}\n|\Z)',text(w+'/THIRD-PARTY-LICENSES.txt'),re.M|re.S)); short=lambda t:sha(squash(t))
             def demand(title,h,known):
                 need(title in sec,f'{n}: licence text missing: {title}'); t=sec[title]; m=re.fullmatch(r'The same text as under "(.+)"\.',t.strip())
                 if m: need(m[1] in sec,f'{n}: licence text missing: {m[1]}'); t=sec[m[1]]
@@ -321,8 +321,7 @@ def verify(config,d,reg=None):
             if b['c']: need(os.path.exists(f"{d}/{reg['relink']}"),f"source missing: {reg['relink']}"); gosource(f"{d}/{reg['relink']}",b); expect.add(reg['relink'])
             S=reg['squashed']
             for f,h in reg['go']['texts'].items():
-                if f in b['stdlib']['texts']: demand(f'Go: {f}',h,S)
-            for f in('LICENSE','PATENTS'): need(f'Go: {f}' in sec,f'{n}: licence text missing: Go: {f}')
+                if f'{config}/{arch}' in reg['go']['builds'][f]: demand(f'Go: {f}',h,S)
             for m,x in b['modules'].items():
                 for f in x['texts']: need(f in reg['modules'][m]['texts'],f'{n}: {m}: {f} not in the register'); demand(f"{m} {x['version']}: {f}",reg['modules'][m]['texts'][f],S)
                 need(any('/' not in f for f in x['texts']),f'{n}: licence text missing: {m}')
@@ -346,10 +345,11 @@ def verify(config,d,reg=None):
     need({f for _,f in lines}==expect,f'files not expected: {sorted({f for _,f in lines}-expect)}')
 
 def propose(evidence,reg):
-    o={k:{} for k in('modules','notices','hints','c')}; sq={}; b=collections.defaultdict(set); go={}
+    o={k:{} for k in('modules','notices','hints','c')}; sq={}; gb=collections.defaultdict(list); b=collections.defaultdict(set); go={}
     for e in evidence:
         for h,t in e['texts'].items(): sq[h]=sha(' '.join(t.split()))
-        go={'version':e['go']['version'],'texts':{**go.get('texts',{}),**e['stdlib']['texts']}}
+        for f in e['stdlib']['texts']: gb[f].append(f"{e['config']}/{e['arch']}")
+        go={'version':e['go']['version'],'texts':{**go.get('texts',{}),**e['stdlib']['texts']},'builds':gb}
         for m,x in e['modules'].items(): y=o['modules'].setdefault(m,{'version':x['version'],'license':None,'spdx':None,'texts':{},'reviewed':None}); y['texts'].update(x['texts'])
         for n,x in e['c'].items(): y=o['c'].setdefault(n,{'version':x['version'],'license':None,'spdx':None,'source':None,'texts':x['texts'],'files':[],'reviewed':None}); y['files']=sorted({*y['files'],*x['files']})
         for k in('notices','hints'):
