@@ -18,7 +18,7 @@ A tag without `-rc` needs **every** row. "Open" blocks it; a pre-release may go 
 
 | # | Condition | How it is shown | State 2026-12-29 |
 |---|---|---|---|
-| 1 | Every copied or linked part has its notice and licence in the repository and in the release; no unresolved licence question | [THIRD_PARTY.md](../THIRD_PARTY.md), CI | notices added; **open**: the owner has to accept the audit |
+| 1 | Every copied or linked part has its notice and licence in the repository and in the release; no unresolved licence question | [THIRD_PARTY.md](../THIRD_PARTY.md), CI | **open**: the bundle still lacks the notices inside Go's standard library, and the owner has to accept the [audit](audits/2026-12-29-third-party-review.md) |
 | 2 | CI green on the tagged commit: tests with and without libdeflate, race detector, release check on both architectures; `govulncheck` finds nothing called | CI | met for this commit's CI, repeat for the tag |
 | 3 | No wrong byte, no reordering, `Corrupt` 0, `DeltaFails` 0 in every run with the release's own binaries | `release-check.py`, `traffic.py`, soak | met with synthetic players |
 | 4 | 4 hours or more under load without growing memory or a lost session | `benchmarks/f9a10` | met (4 h 15 min, 8 players); **open**: days |

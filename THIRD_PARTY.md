@@ -31,11 +31,14 @@ FCN-S is MIT licensed ([LICENSE](LICENSE)). This page lists everything in the re
 
 Corrected on 2026-12-29: the Chromium and quic-go notices were missing (Hysteria does not carry them either), from 2026-12-25 on. No release contains `internal/bbr`.
 
+Added on 2026-12-30: the published v1.0.0-rc1 and v1.1.0-rc1 had come without any licence texts; `THIRD-PARTY-LICENSES.txt` was added to both. Record of the audit (Japanese):
+[docs/audits/2026-12-29-third-party-review.md](docs/audits/2026-12-29-third-party-review.md).
+
 ## Linked into the binaries
 
 | Module | Licence | For |
 |---|---|---|
-| Go 1.27.5 runtime and standard library | BSD-3-Clause | |
+| Go 1.27.5 runtime and standard library | BSD-3-Clause; some files carry notices of others (Inferno, Sun, Cephes, Rijndael). **Known gap: the release bundle does not list these yet** | |
 | `github.com/apernet/quic-go` (fork of quic-go by the Hysteria authors) | MIT | QUIC |
 | `github.com/refraction-networking/utls`, `github.com/andybalholm/brotli`, `github.com/klauspost/compress` | BSD-3-Clause, MIT, BSD-3-Clause (parts Apache-2.0, MIT) | come with the fork; FCN-S does not call them |
 | `golang.org/x/crypto`, `x/net`, `x/sys` | BSD-3-Clause | come with the fork |
