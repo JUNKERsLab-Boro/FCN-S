@@ -1,3 +1,26 @@
+diff --git a/internal/store/snapshot_test.go b/internal/store/snapshot_test.go
+index 22aef5d..288299f 100644
+--- a/internal/store/snapshot_test.go
++++ b/internal/store/snapshot_test.go
+@@ -5,8 +5,8 @@ import (
+ 	"bytes"
+ 	"encoding/binary"
+ 	"errors"
++	"fcns/internal/crc32c"
+ 	"fmt"
+-	"hash/crc32"
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
+@@ -138,7 +138,7 @@ func TestSnapshotOtherVersionIgnored(t *testing.T) {
+ 	s.Close()
+ 	b, _ := os.ReadFile(snapPath(c))
+ 	binary.LittleEndian.PutUint32(b[4:], snapshotVersion+1)
+-	binary.LittleEndian.PutUint32(b[len(b)-8:], crc32.Checksum(b[:len(b)-8], castagnoli))
++	binary.LittleEndian.PutUint32(b[len(b)-8:], crc32c.Checksum(b[:len(b)-8]))
+ 	os.WriteFile(snapPath(c), b, 0o600)
+ 	s, _ = OpenPack(c)
+ 	defer s.Close()
 diff --git a/internal/crc32c/crc32c.go b/internal/crc32c/crc32c.go
 new file mode 100644
 index 0000000..0fe2c23

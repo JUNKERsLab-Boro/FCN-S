@@ -31,7 +31,7 @@ The script
 1. checks the checksums and unpacks the sources, with Debian's patches;
 2. applies your patch, builds glibc and installs it into `work/root`, not into your system;
 3. builds libdeflate against it;
-4. builds FCN-S with the options of the release, but with `gcc --sysroot=work/root`, and stops if the linker took any library from elsewhere. Only GCC's own runtime (libgcc) is the system's.
+4. builds FCN-S with the options of the release, but with gcc pointed at `work/root` (`--sysroot`, and also `-B` and `-L`, because Debian's gcc otherwise prefers the system's C library), and stops if the linker took any library from elsewhere. Only GCC's own runtime (libgcc) is the system's.
 
 The programs are used exactly like the released ones. Keep the C library's version close to the original: Go and libdeflate only need its public interface, but a much older one may miss functions.
 

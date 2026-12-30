@@ -38,7 +38,7 @@ These need a person; what is known stands under `manual` in the register.
 ## The register
 
 `decision` of a hint or a manual entry: `covered` (its notice is there anyway), `included` (a text in `licenses/` is added), `absent`, `no-code`, `noted`, or `unresolved`. **Unknown means `unresolved`, never a guess.**
-One is unresolved: seven constants of Go's CRC-32 for amd64, "lifted from the Linux kernel" (GPL-2.0). They can all be computed from the CRC-32 polynomial, which speaks for facts rather than a work, but that is a legal question.
+One is unresolved: Go's CRC-32 for amd64. Its constants are "lifted from the Linux kernel" (GPL-2.0); they can be computed and are printed in a paper by Intel. But the code around them also follows the kernel's closely, and nothing explains the licence. Evidence: [crc32-origin](audits/2026-12-30-crc32-origin.md); builds without that code: [crc32-alternatives](audits/2026-12-30-crc32-alternatives.md). It is a legal question.
 Most Go programs contain them. (Go's SHA-512 for arm64 also names the kernel; there Go's history records the permission of the owner, Linaro.)
 
 ### After an update of Go, a module, Debian or `internal/bbr`
