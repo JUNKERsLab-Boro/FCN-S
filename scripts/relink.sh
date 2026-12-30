@@ -18,7 +18,9 @@ for h in linux asm-generic; do mkdir -p "$r/usr/include"; cp -rL "/usr/include/$
   make -j"$jobs" >> ../glibc.log 2>&1 && make install DESTDIR="$r" >> ../glibc.log 2>&1) || { tail -40 glibc.log; exit 1; }
 
 export CC="gcc --sysroot=$r"
-(mkdir libdeflate-build && cd libdeflate-build && $CC -O2 -c -I ../libdeflate ../libdeflate/lib/*.c ../libdeflate/lib/arm/*.c ../libdeflate/lib/x86/*.c && ar rcs "$lib/libdeflate.a" ./*.o && cp ../libdeflate/libdeflate.h "$r/usr/include/")
+mkdir libdeflate-build   # lib/arm and lib/x86 have files of the same name
+for f in $(cd libdeflate/lib && ls *.c */*.c); do $CC -O2 -c -o "libdeflate-build/$(echo "$f" | tr / _).o" "libdeflate/lib/$f"; done
+ar rcs "$lib/libdeflate.a" libdeflate-build/*.o; cp libdeflate/libdeflate.h "$r/usr/include/"
 
 cd fcns-source; export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local CGO_ENABLED=1; arch=$(go env GOARCH)
 for c in fcns-gateway fcns-origin fcns-loadgen; do
