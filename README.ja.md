@@ -41,11 +41,13 @@ gateway-origin 間を通らずに済んだバイト数の割合です（セッ�
 ## インストール
 
 [Releases](https://github.com/JUNKERsLab-Boro/FCN-S/releases) に linux/amd64 と linux/arm64 の静的バイナリがあり、ライブラリの追加は不要です。
-`fcns-gateway-linux-ARCH`（VPS）、`fcns-origin-linux-ARCH`（自宅）、`SHA256SUMS` をダウンロードし、次を実行します。
+`fcns-linux-ARCH.tar.gz`（v1.1.0-rc1 まではプログラム単体）と `SHA256SUMS` をダウンロードし、次を実行します。
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS && chmod +x fcns-*-linux-*
+sha256sum -c --ignore-missing SHA256SUMS && tar -xzf fcns-linux-*.tar.gz
 ```
+
+中に `fcns-gateway-linux-ARCH`（VPS）、`fcns-origin-linux-ARCH`（自宅）、ライセンス文書が入っています。プログラムを再配布するときは、ライセンス文書も一緒に渡してください。
 
 設置は [docs/DEPLOY.md](docs/DEPLOY.md)、リリースの作り方は [docs/RELEASING.md](docs/RELEASING.md)（英語）にあります。v1.1.0-rc1 までのバイナリは
 libdeflate なしのため、変わったチャンクの削減量が小さくなります。gateway と origin には同じ種類のビルドを使ってください。

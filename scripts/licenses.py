@@ -144,7 +144,7 @@ def compare(evidence,reg,complete=True):
         if not c or (c['cgo'],c['tags'])!=(e['go']['CGO_ENABLED'],e['go']['tags']): bad.append(f'{w}: build settings differ from the register')
         for f,h in e['stdlib']['texts'].items():
             used['go'].add(f)
-            if g['texts'].get(f)!=h: bad.append(f'licence text changed or missing: Go: {f}')
+            if g['texts'].get(f)!=h or f"{e['config']}/{e['arch']}" not in g['builds'].get(f,[]): bad.append(f'licence text changed or missing: Go: {f}')
         for m,x in e['modules'].items():
             r=entry('modules',m,x['version'])
             if r:
@@ -321,7 +321,8 @@ def verify(config,d,reg=None):
                 if x['decision']=='absent': need(not re.search(x['symbols'],nm),f"{n}: linked in after all: {x['where']} ({x['symbols']})")
             if b['c']: need(os.path.exists(f"{d}/{reg['relink']}"),f"source missing: {reg['relink']}"); gosource(f"{d}/{reg['relink']}",b); expect.add(reg['relink'])
             S=reg['squashed']
-            for f,h in reg['go']['texts'].items(): demand(f'Go: {f}',h,S)
+            for f,h in reg['go']['texts'].items():
+                if f'{config}/{arch}' in reg['go']['builds'][f]: demand(f'Go: {f}',h,S)
             for m,x in b['modules'].items():
                 for f in x['texts']: need(f in reg['modules'][m]['texts'],f'{n}: {m}: {f} not in the register'); demand(f"{m} {x['version']}: {f}",reg['modules'][m]['texts'][f],S)
                 need(any('/' not in f for f in x['texts']),f'{n}: licence text missing: {m}')
@@ -345,10 +346,11 @@ def verify(config,d,reg=None):
     need({f for _,f in lines}==expect,f'files not expected: {sorted({f for _,f in lines}-expect)}')
 
 def propose(evidence,reg):
-    o={k:{} for k in('modules','notices','hints','c')}; sq={}; b=collections.defaultdict(set); go={}
+    o={k:{} for k in('modules','notices','hints','c')}; sq={}; gb=collections.defaultdict(list); b=collections.defaultdict(set); go={}
     for e in evidence:
         for h,t in e['texts'].items(): sq[h]=sha(' '.join(t.split()))
-        go={'version':e['go']['version'],'texts':{**go.get('texts',{}),**e['stdlib']['texts']}}
+        for f in e['stdlib']['texts']: gb[f].append(f"{e['config']}/{e['arch']}")
+        go={'version':e['go']['version'],'texts':{**go.get('texts',{}),**e['stdlib']['texts']},'builds':gb}
         for m,x in e['modules'].items(): y=o['modules'].setdefault(m,{'version':x['version'],'license':None,'spdx':None,'texts':{},'reviewed':None}); y['texts'].update(x['texts'])
         for n,x in e['c'].items(): y=o['c'].setdefault(n,{'version':x['version'],'license':None,'spdx':None,'source':None,'texts':x['texts'],'files':[],'reviewed':None}); y['files']=sorted({*y['files'],*x['files']})
         for k in('notices','hints'):
