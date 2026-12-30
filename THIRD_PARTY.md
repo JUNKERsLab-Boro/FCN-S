@@ -1,7 +1,7 @@
 # What is FCN-S's own and what is not
 
 FCN-S is MIT licensed ([LICENSE](LICENSE)). This page lists everything in the repository or in its binaries that comes from somewhere else. Release archives carry the full licence texts in
-`THIRD-PARTY-LICENSES.txt`. Audited 2026-12-29 (method and limits at the end).
+`THIRD-PARTY-LICENSES.txt`. Audited 2026-12-29 (method and limits at the end). What exactly is in the binaries is collected from each build and compared with a register: [docs/LICENSING.md](docs/LICENSING.md).
 
 ## Own work
 
@@ -38,13 +38,13 @@ Added on 2026-12-30: the published v1.0.0-rc1 and v1.1.0-rc1 had come without an
 
 | Module | Licence | For |
 |---|---|---|
-| Go 1.27.5 runtime and standard library | BSD-3-Clause; some files carry notices of others (Inferno, Sun, Cephes, Rijndael). **Known gap: the release bundle does not list these yet** | |
+| Go 1.27.5 runtime and standard library | BSD-3-Clause; a patent grant; files under other notices (Inferno, Sun, Cephes, Rijndael, SLEEF, fiat-crypto) or made after others' work (Unicode, curve25519-dalek, ecGFp5, BoringSSL). **Two origins are unresolved**: SHA-512 for arm64 and CRC-32 constants for amd64 name the Linux kernel | |
 | `github.com/apernet/quic-go` (fork of quic-go by the Hysteria authors) | MIT | QUIC |
 | `github.com/refraction-networking/utls`, `github.com/andybalholm/brotli`, `github.com/klauspost/compress` | BSD-3-Clause, MIT, BSD-3-Clause (parts Apache-2.0, MIT) | come with the fork; FCN-S does not call them |
 | `golang.org/x/crypto`, `x/net`, `x/sys` | BSD-3-Clause | come with the fork |
 | `gopkg.in/yaml.v3` | MIT and Apache-2.0 | configuration |
 | [libdeflate](https://github.com/ebiggers/libdeflate) 1.23 (release binaries) | MIT | compression identical to Paper's |
-| GNU C Library (release binaries, static) | LGPL-2.1-or-later | its source comes with each release (`glibc-source.tar`); `scripts/release-build.sh` relinks |
+| GNU C Library (release binaries, static) | LGPL-2.1-or-later | its source comes with each release (`glibc-source.tar`), and ours with all modules to relink (`fcns-source.tar.gz`) |
 | libgcc (release binaries, parts) | GPL-3.0 with the GCC Runtime Library Exception | |
 
 ## Used by tests only, not part of a release

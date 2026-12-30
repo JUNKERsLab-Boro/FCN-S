@@ -139,12 +139,14 @@ Raw results: [benchmarks/results](benchmarks/results).
 
 ## Install
 
-Releases have static binaries for linux/amd64 and linux/arm64; no library has to be installed. Download `fcns-gateway-linux-ARCH` (VPS), `fcns-origin-linux-ARCH` (home)
+Releases have static binaries for linux/amd64 and linux/arm64; no library has to be installed. Download `fcns-linux-ARCH.tar.gz` (up to v1.1.0-rc1: the bare programs)
 and `SHA256SUMS` from the [releases](https://github.com/JUNKERsLab-Boro/FCN-S/releases), then:
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS && chmod +x fcns-*-linux-*
+sha256sum -c --ignore-missing SHA256SUMS && tar -xzf fcns-linux-*.tar.gz
 ```
+
+Inside are `fcns-gateway-linux-ARCH` (VPS), `fcns-origin-linux-ARCH` (home) and the licences. If you pass the programs on, pass the licence files on too.
 
 Setting up: [docs/DEPLOY.md](docs/DEPLOY.md). The pre-releases up to v1.1.0-rc1 were built without libdeflate and save less on changed chunks.
 How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
