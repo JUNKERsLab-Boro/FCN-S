@@ -1,0 +1,255 @@
+diff --git a/internal/crc32c/crc32c.go b/internal/crc32c/crc32c.go
+new file mode 100644
+index 0000000..0fe2c23
+--- /dev/null
++++ b/internal/crc32c/crc32c.go
+@@ -0,0 +1,50 @@
++// Package crc32c computes the CRC-32C (Castagnoli) of the cache files with tables only.
++package crc32c
++
++import (
++	"encoding/binary"
++	"hash"
++)
++
++const poly = 0x82f63b78 // reversed 0x1EDC6F41, RFC 3720
++
++var table = func() (t [8][256]uint32) {
++	for i := range t[0] {
++		c := uint32(i)
++		for range 8 {
++			c = c>>1 ^ poly&-(c&1)
++		}
++		t[0][i] = c
++	}
++	for i := range t[0] {
++		for k := 1; k < 8; k++ {
++			t[k][i] = t[k-1][i]>>8 ^ t[0][byte(t[k-1][i])]
++		}
++	}
++	return
++}()
++
++func Update(crc uint32, p []byte) uint32 {
++	crc = ^crc
++	for ; len(p) >= 8; p = p[8:] {
++		a, b := crc^binary.LittleEndian.Uint32(p), binary.LittleEndian.Uint32(p[4:])
++		crc = table[7][byte(a)] ^ table[6][byte(a>>8)] ^ table[5][byte(a>>16)] ^ table[4][a>>24] ^
++			table[3][byte(b)] ^ table[2][byte(b>>8)] ^ table[1][byte(b>>16)] ^ table[0][b>>24]
++	}
++	for _, x := range p {
++		crc = crc>>8 ^ table[0][byte(crc)^x]
++	}
++	return ^crc
++}
++
++func Checksum(p []byte) uint32 { return Update(0, p) }
++
++type digest uint32
++
++func New() hash.Hash32                        { return new(digest) }
++func (d *digest) Write(p []byte) (int, error) { *d = digest(Update(uint32(*d), p)); return len(p), nil }
++func (d *digest) Sum32() uint32               { return uint32(*d) }
++func (d *digest) Sum(b []byte) []byte         { return binary.BigEndian.AppendUint32(b, uint32(*d)) }
++func (d *digest) Reset()                      { *d = 0 }
++func (d *digest) Size() int                   { return 4 }
++func (d *digest) BlockSize() int              { return 1 }
+diff --git a/internal/crc32c/crc32c_test.go b/internal/crc32c/crc32c_test.go
+new file mode 100644
+index 0000000..818e2eb
+--- /dev/null
++++ b/internal/crc32c/crc32c_test.go
+@@ -0,0 +1,51 @@
++package crc32c
++
++import (
++	"hash/crc32"
++	"math/rand/v2"
++	"testing"
++)
++
++var tab = crc32.MakeTable(crc32.Castagnoli)
++
++func TestSame(t *testing.T) {
++	b := make([]byte, 70000)
++	for i := range b {
++		b[i] = byte(rand.Uint32())
++	}
++	if Checksum([]byte("123456789")) != 0xe3069283 { // RFC 3720 check value
++		t.Fatal("check value")
++	}
++	for n := range 3000 {
++		o := rand.IntN(1000)
++		m := n
++		if n%50 == 0 {
++			m = rand.IntN(60000)
++		}
++		p := b[o : o+m]
++		h := New()
++		h.Write(p[:m/3])
++		h.Write(p[m/3:])
++		if w := crc32.Checksum(p, tab); Checksum(p) != w || h.Sum32() != w {
++			t.Fatal(o, m)
++		}
++	}
++}
++
++var sink uint32
++
++func bench(b *testing.B, n int, f func([]byte) uint32) {
++	p := make([]byte, n)
++	b.SetBytes(int64(n))
++	for b.Loop() {
++		sink = f(p)
++	}
++}
++func BenchmarkStd48(b *testing.B) {
++	bench(b, 48, func(p []byte) uint32 { return crc32.Checksum(p, tab) })
++}
++func BenchmarkOwn48(b *testing.B) { bench(b, 48, Checksum) }
++func BenchmarkStd16K(b *testing.B) {
++	bench(b, 16<<10, func(p []byte) uint32 { return crc32.Checksum(p, tab) })
++}
++func BenchmarkOwn16K(b *testing.B) { bench(b, 16<<10, Checksum) }
+diff --git a/internal/relay/known.go b/internal/relay/known.go
+index 6800a1a..acc826e 100644
+--- a/internal/relay/known.go
++++ b/internal/relay/known.go
+@@ -4,8 +4,8 @@ import (
+ 	"bufio"
+ 	"encoding/binary"
+ 	"errors"
++	"fcns/internal/crc32c"
+ 	"fmt"
+-	"hash/crc32"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -32,8 +32,6 @@ type Known struct {
+ 	dirty bool
+ }
+ 
+-var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+-
+ // LoadKnown reads path (missing or unusable: start empty). max bounds the
+ // number of entries (oldest are not tracked; a random one is dropped).
+ func LoadKnown(path string, max int) *Known {
+@@ -47,7 +45,7 @@ func LoadKnown(path string, max int) *Known {
+ 	}
+ 	body, sum := b[:len(b)-4], binary.BigEndian.Uint32(b[len(b)-4:])
+ 	n := int(binary.BigEndian.Uint32(b[24:]))
+-	if crc32.Checksum(body, castagnoli) != sum || len(body) != 28+16*n {
++	if crc32c.Checksum(body) != sum || len(body) != 28+16*n {
+ 		return k
+ 	}
+ 	copy(k.epoch[:], b[8:24])
+@@ -126,7 +124,7 @@ func (k *Known) Save() error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	crc := crc32.New(castagnoli)
++	crc := crc32c.New()
+ 	w := bufio.NewWriter(io.MultiWriter(f, crc))
+ 	var h [28]byte
+ 	copy(h[:4], "FCSK")
+diff --git a/internal/store/pack.go b/internal/store/pack.go
+index ef48657..96bce06 100644
+--- a/internal/store/pack.go
++++ b/internal/store/pack.go
+@@ -6,8 +6,8 @@ import (
+ 	"crypto/sha256"
+ 	"encoding/binary"
+ 	"errors"
++	"fcns/internal/crc32c"
+ 	"fmt"
+-	"hash/crc32"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -32,7 +32,6 @@ const (
+ 
+ var (
+ 	recordMagic = binary.LittleEndian.Uint32([]byte("FCS1"))
+-	castagnoli  = crc32.MakeTable(crc32.Castagnoli)
+ 	segName     = regexp.MustCompile(`^([0-9]{8})\.pack$`)
+ )
+ 
+@@ -229,7 +228,7 @@ func (p *Pack) scan(s *segment, from, size int64, verify bool) (int64, bool) {
+ 			if _, err := io.ReadFull(r, buf); err != nil {
+ 				return off, true
+ 			}
+-			if verify && crc32.Checksum(buf, castagnoli) != sum {
++			if verify && crc32c.Checksum(buf) != sum {
+ 				return off, true
+ 			}
+ 		}
+@@ -267,7 +266,7 @@ func parseHeader(h []byte) (kind byte, n int, sum uint32, key Key, ok bool) {
+ 	if binary.LittleEndian.Uint32(h[0:]) != recordMagic || h[4] != recordVersion {
+ 		return
+ 	}
+-	if crc32.Checksum(h[:48], castagnoli) != binary.LittleEndian.Uint32(h[48:]) {
++	if crc32c.Checksum(h[:48]) != binary.LittleEndian.Uint32(h[48:]) {
+ 		return
+ 	}
+ 	kind = h[5]
+@@ -287,9 +286,9 @@ func putHeader(h []byte, kind byte, k Key, payload []byte) {
+ 	binary.LittleEndian.PutUint32(h[0:], recordMagic)
+ 	h[4], h[5], h[6], h[7] = recordVersion, kind, 0, 0
+ 	binary.LittleEndian.PutUint32(h[8:], uint32(len(payload)))
+-	binary.LittleEndian.PutUint32(h[12:], crc32.Checksum(payload, castagnoli))
++	binary.LittleEndian.PutUint32(h[12:], crc32c.Checksum(payload))
+ 	copy(h[16:48], k[:])
+-	binary.LittleEndian.PutUint32(h[48:], crc32.Checksum(h[:48], castagnoli))
++	binary.LittleEndian.PutUint32(h[48:], crc32c.Checksum(h[:48]))
+ }
+ 
+ func (p *Pack) nextGen() uint32 {
+@@ -484,7 +483,7 @@ func readRecord(f *os.File, off int64, n int) ([]byte, Key, error) {
+ 	}
+ 	kind, ln, sum, k, ok := parseHeader(buf[:recordHeaderLen])
+ 	data := buf[recordHeaderLen:]
+-	if !ok || kind != kindObject || ln != n || crc32.Checksum(data, castagnoli) != sum {
++	if !ok || kind != kindObject || ln != n || crc32c.Checksum(data) != sum {
+ 		return nil, k, ErrCorrupt
+ 	}
+ 	return data, k, nil
+diff --git a/internal/store/snapshot.go b/internal/store/snapshot.go
+index e0a9df1..b92f28a 100644
+--- a/internal/store/snapshot.go
++++ b/internal/store/snapshot.go
+@@ -4,7 +4,7 @@ import (
+ 	"bufio"
+ 	"encoding/binary"
+ 	"errors"
+-	"hash/crc32"
++	"fcns/internal/crc32c"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -66,7 +66,7 @@ func headerCRC(f *os.File, off int64) (uint32, error) {
+ 	if _, err := f.ReadAt(h[:], off); err != nil {
+ 		return 0, err
+ 	}
+-	return crc32.Checksum(h[:], castagnoli), nil
++	return crc32c.Checksum(h[:]), nil
+ }
+ 
+ // writeSnapshot writes the index atomically. Caller holds p.mu.
+@@ -77,7 +77,7 @@ func (p *Pack) writeSnapshot() error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	crc := crc32.New(castagnoli)
++	crc := crc32c.New()
+ 	w := bufio.NewWriterSize(io.MultiWriter(f, crc), 1<<20)
+ 	fail := func(err error) error { f.Close(); os.Remove(tmp); return err }
+ 
+@@ -184,7 +184,7 @@ func readSnapshot(path string) ([]snapSeg, int, func(func(pk [16]byte, seg, off,
+ 		return nil, 0, nil, errSnapshot
+ 	}
+ 	// pass 1: CRC over everything before the trailer
+-	crc := crc32.New(castagnoli)
++	crc := crc32c.New()
+ 	if _, err := io.Copy(crc, io.NewSectionReader(f, 0, size-8)); err != nil {
+ 		return nil, 0, nil, err
+ 	}

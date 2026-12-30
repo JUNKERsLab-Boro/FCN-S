@@ -99,9 +99,43 @@ jobs:
       - name: No library needed (an image with nothing but busybox)
         run: for b in gateway origin; do docker run --rm -v "$PWD/dist:/o:ro" busybox:1.36 /o/fcns-$b-linux-${{ matrix.arch }} -h; done
       - run: scripts/release-check.py dist tools
+  relink:
+    needs: bundle
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    # What a user can do with a release and nothing else: no checkout here, and the build has no network. See docs/RELINK.md.
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: release, path: release}
+      - run: mkdir src work && tar -xzf release/fcns-source.tar.gz -C src
+      - name: The tools
+        run: printf 'FROM golang:1.27.5-trixie\nRUN apt-get update -qq && apt-get install -y -qq gcc make gawk bison python3 dpkg-dev xz-utils gettext linux-libc-dev\n' | docker build -q -t tools -
+      - name: Relink with a changed C library
+        run: docker run --rm --network none -v "$PWD/release:/release:ro" -v "$PWD/src/fcns-source/scripts:/s:ro" -v "$PWD/work:/work" tools sh /s/relink.sh /release /work /s/relink-test.patch
+      - name: The changed library is in the new programs, not in the released ones
+        run: |
+          tar -xzf release/fcns-linux-${{ matrix.arch }}.tar.gz
+          for b in gateway origin; do
+            work/bin/fcns-$b-linux-${{ matrix.arch }} -h 2>&1 | grep -x 'changed glibc: relink test'
+            if fcns-linux-${{ matrix.arch }}/fcns-$b-linux-${{ matrix.arch }} -h 2>&1 | grep 'changed glibc'; then exit 1; fi
+          done
+          file work/bin/*; sha256sum work/bin/*
+      - name: They work, over TCP and QUIC, with each other and with the released programs
+        run: |
+          mkdir -p tools/nolib mixed && sudo chown -R "$(id -u)" work && cp work/bin/fcns-loadgen-linux-${{ matrix.arch }} tools/fcns-loadgen
+          docker run --rm --network none -e CGO_ENABLED=0 -e GOFLAGS=-mod=vendor -e GOPROXY=off -v "$PWD/work/fcns-source:/f" -v "$PWD/tools/nolib:/n" -w /f tools go build -buildvcs=false -trimpath -o /n/ ./cmd/fcns-gateway ./cmd/fcns-origin
+          cp work/bin/fcns-origin-linux-${{ matrix.arch }} fcns-linux-${{ matrix.arch }}/fcns-gateway-linux-${{ matrix.arch }} mixed/
+          python3 src/fcns-source/scripts/release-check.py work/bin tools && python3 src/fcns-source/scripts/release-check.py mixed tools
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'relink-${{ matrix.arch }}', path: "work/*.log\nwork/*.libs", retention-days: 30}
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: check
+    needs: [check, relink]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

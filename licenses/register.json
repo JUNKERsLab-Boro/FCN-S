@@ -276,7 +276,7 @@
   {
    "id": "lgpl-static",
    "component": "libc6-dev",
-   "notice": "The GNU C Library is linked into these binaries statically. It is covered by the GNU Lesser General\nPublic License 2.1 or later; the text is below. Its source is glibc-source.tar in the same release.\nTo use a changed version of it, build the binaries again: fcns-source.tar.gz in the same release has the\nsource of FCN-S and of all Go modules, scripts/release-build.sh is the build, libdeflate-source.tar the\nsource of libdeflate. You may modify the binaries for your own use and reverse engineer them to debug\nsuch modifications."
+   "notice": "The GNU C Library is linked into these binaries statically. It is covered by the GNU Lesser General\nPublic License 2.1 or later; the text is below. Its source is glibc-source.tar in the same release.\nTo use a changed version of it, build the binaries again: fcns-source.tar.gz in the same release has the\nsource of FCN-S and of all Go modules, libdeflate-source.tar the source of libdeflate. docs/RELINK.md in\nfcns-source.tar.gz explains the steps, scripts/relink.sh does them. You may modify the binaries for your own use and reverse engineer them to debug\nsuch modifications."
   },
   {
    "id": "gcc-runtime",
@@ -1677,9 +1677,9 @@
    "where": "hash/crc32/crc32_amd64.s",
    "says": "CRC32 polynomial data These constants are lifted from the Linux kernel, since they avoid the costly PSHUFB 16 byte reversal proposed in the original Intel paper",
    "decision": "unresolved",
-   "reason": "Seven constants \"lifted from the Linux kernel\" (arch/x86/crypto/crc32-pclmul_asm.S, Copyright Xyratex, GPL-2.0), linked into the amd64 binaries; the code around them is after a paper by Intel (Go CL 14080). All seven come out the same when computed from the CRC-32 polynomial (x^n mod P, bit-reversed; checked 2026-12-30), so they are results, not choices. Whether that settles it is a legal question for the owner.",
+   "reason": "The amd64 code of CRC-32 (IEEE). Its comment credits the Linux kernel (arch/x86/crypto/crc32-pclmul_asm.S, Copyright 2012 Xyratex, GPL-2.0 only) with the seven constants only, and Intel's paper with the method. The constants are not the issue: all seven are printed in that paper and can be computed from the polynomial. The code is: instruction by instruction, with registers, 70 of the 91 instructions are the kernel's in the same order, and one instruction without any effect in Go (ADDQ $0x40, DI) steps the register that holds the buffer in the kernel's version. Nothing in the Go review, issues or history explains the licence. Evidence: docs/audits/2026-12-30-crc32-origin.md. Whether this is a derived work, and what follows, is for the owner and a lawyer.",
    "reviewed": {
-    "by": "Claude (F9A14), not a lawyer",
+    "by": "Claude (F9A15), not a lawyer",
     "date": "2026-12-30"
    }
   }

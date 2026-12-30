@@ -57,4 +57,4 @@ CI fails and names what changed. That is intended, also if only a version change
 ## What is given along because of the static C library
 
 glibc is LGPL-2.1-or-later and linked statically. So users get its source (`glibc-source.tar`) and what they need to link the programs with a changed one: `fcns-source.tar.gz` (FCN-S and all modules, builds
-without network; CI builds from it) and `libdeflate-source.tar`. libgcc comes under the GCC Runtime Library Exception; its text is included, its source is not.
+without network) and `libdeflate-source.tar`. [RELINK.md](RELINK.md) has the steps, and CI does them for every change with a modified glibc. libgcc comes under the GCC Runtime Library Exception; its text is included, its source is not.
