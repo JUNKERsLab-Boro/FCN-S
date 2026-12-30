@@ -1,0 +1,26 @@
+{
+ "configs": {
+  "release": {
+   "cgo": "1",
+   "tags": "libdeflate netgo osusergo"
+  },
+  "nolibdeflate": {
+   "cgo": "0",
+   "tags": ""
+  }
+ },
+ "go": {
+  "version": "",
+  "texts": {}
+ },
+ "modules": {},
+ "notices": {},
+ "hints": {},
+ "c": {},
+ "vendored": {},
+ "manual": [],
+ "obligations": [],
+ "spdx_refs": {},
+ "squashed": {},
+ "approval": null
+}

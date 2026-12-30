@@ -18,9 +18,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     # the libdeflate of this Debian (1.23) is the one the traffic savings were measured with
     container: golang:1.27.5-trixie
+    env:
+      FCNS_BUILD_IMAGE: golang:1.27.5-trixie
     steps:
       - uses: actions/checkout@v4
-      - run: apt-get update -qq && apt-get install -y -qq libdeflate-dev
+      - run: apt-get update -qq && apt-get install -y -qq libdeflate-dev python3
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: scripts/release-build.sh dist
       - name: Source of the C library that is linked in (LGPL)
@@ -29,12 +31,18 @@ jobs:
           sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && apt-get update -qq
           mkdir /tmp/glibc && cd /tmp/glibc && apt-get source --download-only -qq "glibc=$(dpkg-query -W -f '${source:Version}' libc6-dev)"
           ls -l && tar -cf "$GITHUB_WORKSPACE/dist/glibc-source.tar" glibc_*.dsc glibc_*.tar.*
+      - name: Without libdeflate (not released, but supported and checked in the same way)
+        run: |
+          for b in gateway origin; do CGO_ENABLED=0 go build -trimpath -o bin/nolibdeflate/fcns-$b-linux-${{ matrix.arch }} ./cmd/fcns-$b; done
+          python3 scripts/licenses.py collect nolibdeflate bin/nolibdeflate bin/nolibdeflate/evidence-nolibdeflate-${{ matrix.arch }}.json
       - name: Tools for the check
         run: |
           go build -tags "libdeflate netgo osusergo" -ldflags "-linkmode external -extldflags -static" -o bin/tools/ ./cmd/fcns-loadgen
-          CGO_ENABLED=0 go build -trimpath -o bin/tools/nolib/ ./cmd/fcns-gateway ./cmd/fcns-origin
+          mkdir bin/tools/nolib && for b in gateway origin; do cp bin/nolibdeflate/fcns-$b-linux-${{ matrix.arch }} bin/tools/nolib/fcns-$b; done
       - uses: actions/upload-artifact@v4
         with: {name: 'build-${{ matrix.arch }}', path: dist}
+      - uses: actions/upload-artifact@v4
+        with: {name: 'nolibdeflate-${{ matrix.arch }}', path: bin/nolibdeflate, retention-days: 7}
       - uses: actions/upload-artifact@v4
         with: {name: 'tools-${{ matrix.arch }}', path: bin/tools, retention-days: 7}
       - run: go test -tags "libdeflate netgo osusergo" ./...
@@ -43,11 +51,30 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
       - uses: actions/download-artifact@v4
-        with: {pattern: 'build-*', path: out, merge-multiple: true}
-      - run: cp LICENSE out/ && cd out && grep -q "Chromium Authors" THIRD-PARTY-LICENSES.txt && test -s glibc-source.tar && sha256sum * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS . && cat SHA256SUMS && ls -l
+        with: {pattern: 'build-*', path: in, merge-multiple: true}
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'nolibdeflate-*', path: in, merge-multiple: false}
+      - run: mkdir plain && mv in/nolibdeflate-*/* plain/ && rmdir in/nolibdeflate-*
+      - name: The builds against the reviewed register
+        run: scripts/licenses.py check in/evidence-*.json plain/evidence-*.json
+      - run: scripts/licenses.py bundle release in out && scripts/licenses.py bundle nolibdeflate plain out-plain
+      - name: Unpack the archives and check them
+        run: scripts/licenses.py verify release out && scripts/licenses.py verify nolibdeflate out-plain
+      - name: The checks catch what they must
+        run: python3 scripts/licenses_test.py out in/evidence-*.json plain/evidence-*.json
+      - name: The SBOM is valid SPDX
+        run: |
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q spdx-tools==0.8.3
+          for a in amd64 arm64; do tar -xzf out/fcns-linux-$a.tar.gz -C /tmp && /tmp/v/bin/pyspdxtools -i /tmp/fcns-linux-$a/SBOM.spdx.json; done
+      - name: What would still stop a release
+        run: scripts/licenses.py gate || true
       - uses: actions/upload-artifact@v4
         with: {name: release, path: out}
+      - uses: actions/upload-artifact@v4
+        with: {name: checked-nolibdeflate, path: out-plain, retention-days: 7}
   check:
     needs: bundle
     strategy:
@@ -63,10 +90,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: 'tools-${{ matrix.arch }}', path: tools}
       - run: cd out && sha256sum -c SHA256SUMS
-      - run: chmod +x out/fcns-* tools/fcns-loadgen tools/nolib/*
+      - run: tar -xzf out/fcns-linux-${{ matrix.arch }}.tar.gz && mv fcns-linux-${{ matrix.arch }} dist && chmod +x tools/fcns-loadgen tools/nolib/*
       - name: No library needed (an image with nothing but busybox)
-        run: for b in gateway origin; do docker run --rm -v "$PWD/out:/o:ro" busybox:1.36 /o/fcns-$b-linux-${{ matrix.arch }} -h; done
-      - run: scripts/release-check.py out tools
+        run: for b in gateway origin; do docker run --rm -v "$PWD/dist:/o:ro" busybox:1.36 /o/fcns-$b-linux-${{ matrix.arch }} -h; done
+      - run: scripts/release-check.py dist tools
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: check
@@ -77,6 +104,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {name: release, path: out}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Licence gate (nothing unresolved, register approved by the owner, archives as checked)
+        run: scripts/licenses.py verify release out && scripts/licenses.py gate
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
